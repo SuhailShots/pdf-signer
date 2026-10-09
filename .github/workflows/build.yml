@@ -57,8 +57,9 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP "tokens.json"
-          python app.py --token-scan "{}" "$out"                     # same helper from source, for comparison
-          Write-Host "from source:"; Get-Content $out; Remove-Item $out
+          python -c "import tokens; print('readers:', tokens.connected_readers()); print('drivers:', tokens.candidate_libs())"
+          python -X faulthandler app.py --token-scan "{}" "$out"     # same helper from source, for comparison
+          Write-Host "from source: exit $LASTEXITCODE"; if (Test-Path $out) { Get-Content $out; Remove-Item $out }
           $p = Start-Process -FilePath "dist\PDF Signer\PDF Signer.exe" -ArgumentList @("--token-scan", "{}", "`"$out`"") -Wait -PassThru
           Write-Host "built app exit code: $($p.ExitCode)"
           if (-not (Test-Path $out)) { throw "token helper produced no output" }
