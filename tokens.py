@@ -48,7 +48,10 @@ else:
     ENTRY_POINT = b"_C_GetFunctionList"
 DRIVER_NAME = re.compile(r"pkcs|p11|cryptoki|castle|eps2003|epass|wdpkcs|proxkey|etpkcs|token|csp11|"
                          r"signaturep11|mtoken|gclib|trustkey|watchdata|hypersecu|safenet|emudhra", re.I)
-NOT_DRIVER = re.compile(r"j2pkcs11|libwdui|/Developer/|\.dSYM/|libSAC(Log|UI)|WinSxS|\\Microsoft\.NET\\", re.I)
+# Not token drivers: Java's PKCS#11 bridge, vendor UI helpers, Git for Windows' p11-kit (crashes when loaded
+# outside Git), MSYS/MinGW runtimes and other bundled toolchains.
+NOT_DRIVER = re.compile(r"j2pkcs11|libwdui|/Developer/|\.dSYM/|libSAC(Log|UI)|WinSxS|\\Microsoft\.NET\\|"
+                        r"p11-kit|[\\/]Git[\\/]|mingw|msys|cygwin", re.I)
 MAX_SIZE = 40 * 1024 * 1024
 
 _libs = {}
@@ -294,17 +297,23 @@ def _is_signing_cert(cert):
 GENERIC = re.compile(r"opensc|p11-kit|onepin", re.I)
 
 
-def list_identities(extra_libs=(), rescan=False):
+def list_identities(extra_libs=(), rescan=False, skip=()):
     """Every signing certificate on every connected token. Returns (identities, warnings)."""
     with lock:
-        return _list_identities(extra_libs, rescan)
+        return _list_identities(extra_libs, rescan, skip)
 
 
-def _list_identities(extra_libs, rescan=False):
+_progress_path = None     # helper process: where to note the driver being loaded (crash diagnosis)
+
+
+def _list_identities(extra_libs, rescan=False, skip=()):
     warnings, libs = [], {}
-    paths = candidate_libs(extra_libs, rescan)
+    paths = [p for p in candidate_libs(extra_libs, rescan) if p not in skip]
     paths.sort(key=lambda p: (p not in extra_libs, bool(GENERIC.search(p))))
     for path in paths:
+        if _progress_path:
+            with open(_progress_path, "w", encoding="utf-8") as f:
+                f.write(path)
         try:
             libs[path] = _load(path)
         except Exception as ex:   # e.g. Intel-only driver on Apple Silicon
@@ -343,9 +352,14 @@ def _list_identities(extra_libs, rescan=False):
 
 def scan_cli(argv):
     """Entry point of the helper process: `--token-scan <options json> <output file>`."""
+    global _progress_path
     i = argv.index("--token-scan")
     opts = json.loads(argv[i + 1]) if len(argv) > i + 1 else {}
-    idents, warnings = list_identities(opts.get("extra", []), rescan=True)
+    if len(argv) > i + 2:
+        _progress_path = argv[i + 2] + ".loading"
+    idents, warnings = list_identities(opts.get("extra", []), rescan=True, skip=opts.get("skip", []))
+    if _progress_path and os.path.exists(_progress_path):
+        os.remove(_progress_path)
     out = {"identities": [dict(lib=i.lib_path, label=i.token_label, serial=i.token_serial,
                                cert=i.cert.dump().hex(), id=i.cert_id.hex()) for i in idents],
            "warnings": warnings}
@@ -366,27 +380,48 @@ def _helper_command(opts, out_path):
     return [sys.executable, app_py, "--token-scan", arg, out_path]
 
 
+_bad_drivers = set()      # drivers that crashed the helper; skipped for the rest of this session
+
+
 def list_identities_isolated(extra_libs=(), timeout=60):
-    """Like list_identities(), but the drivers run in a helper process."""
+    """Like list_identities(), but the drivers run in a helper process.
+
+    A driver that crashes the helper is identified (the helper notes each driver before loading it),
+    skipped, and the scan retried, so one broken driver can't hide the real tokens."""
     import tempfile
-    fd, out_path = tempfile.mkstemp(prefix="pdfsigner_tokens_", suffix=".json")
-    os.close(fd)
-    try:
-        subprocess.run(_helper_command({"extra": list(extra_libs)}, out_path), capture_output=True,
-                       timeout=timeout, creationflags=0x08000000 if WINDOWS else 0)   # CREATE_NO_WINDOW
-        with open(out_path, encoding="utf-8") as f:
-            data = json.load(f)
-        if data.get("error"):
-            raise RuntimeError(data["error"])
-    except subprocess.TimeoutExpired:
-        return [], ["A token driver stopped responding. Unplug the token and plug it in again."]
-    except Exception:
-        return list_identities(extra_libs)                  # fall back to scanning in-process
-    finally:
+    warnings = []
+    for _ in range(4):
+        fd, out_path = tempfile.mkstemp(prefix="pdfsigner_tokens_", suffix=".json")
+        os.close(fd)
+        os.remove(out_path)
+        progress = out_path + ".loading"
         try:
-            os.remove(out_path)
-        except OSError:
-            pass
-    idents = [TokenIdentity(d["lib"], d["label"], d["serial"], x509.Certificate.load(bytes.fromhex(d["cert"])),
-                            bytes.fromhex(d["id"])) for d in data["identities"]]
-    return idents, data["warnings"]
+            subprocess.run(_helper_command({"extra": list(extra_libs), "skip": sorted(_bad_drivers)}, out_path),
+                           capture_output=True, timeout=timeout,
+                           creationflags=0x08000000 if WINDOWS else 0)                  # CREATE_NO_WINDOW
+            if os.path.exists(out_path):
+                with open(out_path, encoding="utf-8") as f:
+                    data = json.load(f)
+                if data.get("error"):
+                    return [], warnings + ["Token scan failed: " + data["error"].strip().splitlines()[-1]]
+                idents = [TokenIdentity(d["lib"], d["label"], d["serial"],
+                                        x509.Certificate.load(bytes.fromhex(d["cert"])), bytes.fromhex(d["id"]))
+                          for d in data["identities"]]
+                return idents, warnings + data["warnings"]
+            if os.path.exists(progress):                    # crashed while loading this driver
+                with open(progress, encoding="utf-8") as f:
+                    bad = f.read().strip()
+                if not bad or bad in _bad_drivers:
+                    break
+                _bad_drivers.add(bad)
+                continue
+            break
+        except subprocess.TimeoutExpired:
+            return [], ["A token driver stopped responding. Unplug the token and plug it in again."]
+        finally:
+            for p in (out_path, progress):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    return [], warnings + ["The token scan stopped unexpectedly."]
