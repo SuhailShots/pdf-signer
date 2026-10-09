@@ -1,0 +1,81 @@
+# PDF Signer
+
+Developed by Suhail Sheikh.
+
+A PDF reader for **macOS and Windows** that signs documents with a USB token (ProxKey, HyperPKI/HYP2003,
+ePass2003, eMudhra, SafeNet…) or a certificate from the system store, at the places you choose, and checks
+the signatures already in a document.
+
+![App icon](docs/app-icon.png)
+
+## Install
+Builds come from GitHub Actions (**Actions → Build → artifacts**, or the **Releases** page for tagged versions).
+
+| | |
+|---|---|
+| **Windows 10/11 (64-bit)** | Run `PDF-Signer-Setup-<version>.exe`. No admin rights needed (installs for the current user unless you choose all users). A portable ZIP is built too. |
+| **macOS (Apple Silicon)** | Open `PDF-Signer-<version>.dmg` and drag **PDF Signer** to Applications, or run the `.pkg`. |
+
+Neither build is code-signed by a paid certificate yet: Windows SmartScreen may show **More info → Run anyway**,
+and on another Mac right-click the app → **Open** the first time.
+
+## Use
+1. **Open** a PDF (or drag one onto the window).
+2. Plug in your token. Its certificate appears by itself in **Certificate** (step 2).
+3. Click or drag on the page with **Signature field** to place one or more signatures, or click **Sign here** on a
+   field the sender prepared.
+4. Optionally fill in reason/location, and tick **Lock document after signing** if you are the last signer.
+5. **Sign document** → choose where to save → enter the token PIN.
+
+## Checking signatures
+Every signature in an opened PDF gets a badge (✓ valid, ? unknown, ✕ invalid). Click it, or use the
+**Signatures** tab, for the validity summary, signer details, the signed version and the certificate chain.
+Validation is offline (revocation is not checked).
+
+## Signing documents that are already signed
+- Your signature is added as an incremental update, so existing signatures stay valid.
+- Before anything is saved, every existing signature is re-checked in the new copy. If one would break,
+  nothing is saved and the app explains why.
+- A document locked by an earlier signer can't be signed again; the app says who locked it.
+- A prepared field can't be locked once others have signed, because that would invalidate their signatures.
+
+## Tokens
+Tokens are detected automatically, whatever the brand or issuing CA. The token maker's driver must be
+installed (it comes with the token's software) and match the app's architecture (Apple Silicon on Mac,
+64-bit on Windows).
+
+- **PKCS#11 drivers** are found by scanning the usual install locations (macOS: `/usr/local/lib`, `/Library/…`,
+  token tool apps; Windows: `System32`, `Program Files`) for a library exporting `C_GetFunctionList`.
+  Use **Add token driver…** for unusual locations. The app asks for the PIN.
+- **System store:** macOS Keychain (CryptoTokenKit) or the Windows certificate store (token minidriver/CSP).
+  The operating system shows its own PIN prompt.
+- Plugging in or removing a token refreshes the list by itself. Token drivers run in a short-lived helper
+  process, so a slow driver never freezes the window.
+
+Troubleshooting: run the app with `--list-tokens` to print the readers, drivers and certificates it can see.
+
+The private key never leaves the token. The certificate chain (e.g. eMudhra → CCA India) is embedded when the
+system can build it, so Adobe Reader can validate the signature.
+
+## Development
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py              # or double-click run.command on macOS
+.venv/bin/python tests/test_sign.py  # signing engine
+.venv/bin/python tests/smoke_gui.py  # headless GUI check
+packaging/build.sh                   # macOS app, DMG and PKG
+```
+Windows builds need Windows (PyInstaller can't cross-compile); `.github/workflows/build.yml` builds, tests and
+packages both platforms on every push, and publishes a release when a `v*` tag is pushed. The version lives in
+`version.py`.
+
+| File | Purpose |
+|---|---|
+| `app.py` | Main window (PySide6) |
+| `render.py` | Background page rendering |
+| `signing.py`, `stamp.py` | Signing with pyHanko; signature appearance |
+| `verify.py`, `sigui.py` | Signature validation; properties and certificate viewer |
+| `tokens.py` | USB tokens through PKCS#11 drivers |
+| `certstore.py` → `keychain.py` / `wincert.py` | macOS Keychain / Windows certificate store |
+| `theme.py`, `icons.py` | Light/dark theme, icons and app artwork |
+| `packaging/` | PyInstaller specs, macOS build script, Inno Setup installer, icon generator |
