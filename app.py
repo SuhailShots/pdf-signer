@@ -1,0 +1,1812 @@
+"""PDF Signer: view a PDF, place signature fields, sign with a USB token or a certificate from the system store."""
+import os
+import sys
+
+if __name__ == "__main__" and "--token-scan" in sys.argv:    # helper process: list tokens and exit
+    import tokens
+    tokens.scan_cli(sys.argv)
+    os._exit(0)                                              # skip slow driver shutdown
+
+import bisect
+import threading
+from datetime import datetime
+
+import pymupdf
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QTransform, QAction, QActionGroup, QBrush, QColor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsRectItem,
+    QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+)
+
+import icons
+import certstore
+import osutil
+from render import PageItem, PageRenderer
+import sigui
+import signing
+import stamp
+import theme
+import tokens
+import verify
+
+from version import APP_AUTHOR, APP_NAME, APP_VERSION
+
+GAP = 16
+MIN_BOX_PX = 24
+ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300, 400]
+MAX_RECENT = 8
+
+
+def T():
+    return theme.tokens()
+
+
+# ───────────────────────────── canvas items ─────────────────────────────
+
+class PlacementItem(QGraphicsRectItem):
+    """A signature field on a page: drag to move, corner handle to resize, × to delete."""
+    HANDLE = 9
+    MIN_W, MIN_H = 60, 26
+
+    def __init__(self, w, h, parent, win):
+        super().__init__(0, 0, w, h, parent)
+        self.win = win
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
+                      | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setZValue(10)
+        self._resizing = False
+
+    def boundingRect(self):
+        m = self.HANDLE + 2
+        return self.rect().adjusted(-m, -m, m, m)
+
+    def _handle_rect(self):
+        r, h = self.rect(), self.HANDLE
+        return QRectF(r.right() - h / 2, r.bottom() - h / 2, h, h)
+
+    def _close_center(self):
+        return self.rect().topRight()
+
+    def _on_close(self, pos):
+        c = self._close_center()
+        return self.isSelected() and (pos - c).manhattanLength() <= self.HANDLE + 2
+
+    def paint(self, p, option, widget=None):
+        t = T()
+        accent = QColor(t["accent"])
+        fill = QColor(accent)
+        fill.setAlpha(34 if self.isSelected() else 22)
+        r = self.rect()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(fill)
+        pen = QPen(accent, 1.6, Qt.SolidLine if self.isSelected() else Qt.DashLine)
+        p.setPen(pen)
+        p.drawRoundedRect(r, 3, 3)
+        if r.width() > 70 and r.height() > 22:
+            p.setPen(accent)
+            f = QFont()
+            f.setPixelSize(11)
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            p.drawPixmap(QRectF(r.left() + 6, r.top() + 5, 14, 14), icons.pixmap("pen", t["accent"], 14),
+                         QRectF(0, 0, 28, 28))
+            p.drawText(QRectF(r.left() + 24, r.top() + 4, r.width() - 30, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                       "Signature")
+        if self.isSelected():
+            p.setPen(QPen(QColor("#FFFFFF"), 1.5))
+            p.setBrush(accent)
+            p.drawRect(self._handle_rect())
+            c = self._close_center()
+            p.drawEllipse(c, self.HANDLE, self.HANDLE)
+            p.setPen(QPen(QColor("#FFFFFF"), 1.8, Qt.SolidLine, Qt.RoundCap))
+            d = 3.4
+            p.drawLine(QPointF(c.x() - d, c.y() - d), QPointF(c.x() + d, c.y() + d))
+            p.drawLine(QPointF(c.x() + d, c.y() - d), QPointF(c.x() - d, c.y() + d))
+
+    def hoverMoveEvent(self, e):
+        if self._on_close(e.pos()):
+            self.setCursor(Qt.PointingHandCursor)
+        elif self._handle_rect().adjusted(-3, -3, 3, 3).contains(e.pos()):
+            self.setCursor(Qt.SizeFDiagCursor)
+        else:
+            self.setCursor(Qt.SizeAllCursor)
+        super().hoverMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self._on_close(e.pos()):
+            self.win.remove_items([self])
+            return
+        if e.button() == Qt.LeftButton and self._handle_rect().adjusted(-3, -3, 3, 3).contains(e.pos()):
+            self._resizing = True
+            self.setSelected(True)
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._resizing:
+            pr = self.parentItem().rect()
+            w = min(max(e.pos().x(), self.MIN_W), pr.width() - self.pos().x())
+            h = min(max(e.pos().y(), self.MIN_H), pr.height() - self.pos().y())
+            self.prepareGeometryChange()
+            self.setRect(0, 0, w, h)
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        self._resizing = False
+        super().mouseReleaseEvent(e)
+        self.win.placements_changed()
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionChange and self.parentItem():
+            pr = self.parentItem().rect()
+            r = self.rect()
+            return QPointF(min(max(value.x(), 0), pr.width() - r.width()),
+                           min(max(value.y(), 0), pr.height() - r.height()))
+        if change == QGraphicsItem.ItemSelectedHasChanged:
+            self.win.selection_changed()
+        return super().itemChange(change, value)
+
+
+class PdfView(QGraphicsView):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.setScene(QGraphicsScene(self))
+        self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setFrameShape(QFrame.NoFrame)
+        self._start = self._rubber = self._page_for_drag = None
+        self.verticalScrollBar().valueChanged.connect(self.win.on_scroll)
+
+    def page_item_at(self, pos):
+        for it in self.scene().items(pos):
+            if isinstance(it, PageItem) and it in self.win.page_items:
+                return it
+        return None
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.win.sign_mode:
+            sp = self.mapToScene(e.position().toPoint())
+            hit = self.scene().itemAt(sp, self.transform())
+            page = self.page_item_at(sp)
+            if page is not None and not isinstance(hit, PlacementItem):
+                self.scene().clearSelection()
+                self._page_for_drag = page
+                self._start = page.mapFromScene(sp)
+                self._rubber = QGraphicsRectItem(parent=page)
+                c = QColor(T()["accent"])
+                self._rubber.setPen(QPen(c, 1.5, Qt.DashLine))
+                c.setAlpha(25)
+                self._rubber.setBrush(c)
+                return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._rubber is not None:
+            cur = self._page_for_drag.mapFromScene(self.mapToScene(e.position().toPoint()))
+            self._rubber.setRect(QRectF(self._start, cur).normalized()
+                                 .intersected(self._page_for_drag.rect()))
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._rubber is not None:
+            r = self._rubber.rect()
+            self.scene().removeItem(self._rubber)
+            self._rubber = None
+            if r.width() < MIN_BOX_PX or r.height() < MIN_BOX_PX:
+                # a click instead of a drag: drop a default-size field centred on the click
+                w, h = 200 * self.win.zoom, 70 * self.win.zoom
+                pr = self._page_for_drag.rect()
+                x = min(max(self._start.x() - w / 2, 0), pr.width() - w)
+                y = min(max(self._start.y() - h / 2, 0), pr.height() - h)
+                r = QRectF(x, y, w, h)
+            self.win.add_placement(self._page_for_drag, r)
+            self._page_for_drag = None
+            return
+        super().mouseReleaseEvent(e)
+
+    def wheelEvent(self, e):
+        if e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            self.win.set_zoom(self.win.zoom * (1.1 if e.angleDelta().y() > 0 else 1 / 1.1))
+        else:
+            super().wheelEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            self.win.remove_items([i for i in self.scene().selectedItems() if isinstance(i, PlacementItem)])
+        elif e.key() == Qt.Key_Escape:
+            self.win.set_tool("select")
+        else:
+            super().keyPressEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.win.on_view_resized()
+
+
+# ───────────────────────────── small widgets ─────────────────────────────
+
+def label(text="", name=None, wrap=False):
+    lb = QLabel(text)
+    if name:
+        lb.setObjectName(name)
+    lb.setWordWrap(wrap)
+    return lb
+
+
+def hbox(*widgets, spacing=8, margins=(0, 0, 0, 0)):
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(*margins)
+    lay.setSpacing(spacing)
+    for x in widgets:
+        if x == "stretch":
+            lay.addStretch(1)
+        elif isinstance(x, int):
+            lay.addSpacing(x)
+        else:
+            lay.addWidget(x)
+    return w
+
+
+def set_prop(w, name, value):
+    w.setProperty(name, value)
+    w.style().unpolish(w)
+    w.style().polish(w)
+
+
+class Card(QFrame):
+    def __init__(self, step=None, title=None):
+        super().__init__()
+        self.setObjectName("Card")
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(14, 14, 14, 14)
+        self.lay.setSpacing(10)
+        if title:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            if step:
+                b = label(str(step), "StepBadge")
+                b.setAlignment(Qt.AlignCenter)
+                row.addWidget(b)
+            row.addWidget(label(title, "SectionTitle"))
+            row.addStretch(1)
+            self.header = row
+            self.lay.addLayout(row)
+
+    def add(self, w):
+        self.lay.addWidget(w)
+        return w
+
+
+class PinDialog(QDialog):
+    def __init__(self, parent, ident):
+        super().__init__(parent)
+        t = T()
+        self.setWindowTitle("Token PIN")
+        self.setModal(True)
+        self.setFixedWidth(400)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 24, 24, 20)
+        lay.setSpacing(12)
+        ic = QLabel()
+        ic.setPixmap(icons.pixmap("lock", t["accent"], 30))
+        ic.setFixedSize(52, 52)
+        ic.setAlignment(Qt.AlignCenter)
+        ic.setStyleSheet(f"background:{t['accent_soft']}; border-radius:26px;")
+        lay.addWidget(ic, alignment=Qt.AlignHCenter)
+        title = label("Enter your token PIN", "PanelTitle")
+        title.setAlignment(Qt.AlignCenter)
+        lay.addWidget(title)
+        sub = label(f"{stamp.signer_name(ident.cert)}  ·  {ident.token_label}", "Muted")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        self.pin = QLineEdit()
+        self.pin.setEchoMode(QLineEdit.Password)
+        self.pin.setPlaceholderText("PIN")
+        self.pin.setMinimumHeight(36)
+        lay.addSpacing(4)
+        lay.addWidget(self.pin)
+        warn = label("Several wrong attempts in a row will lock the token.", "Small", wrap=True)
+        lay.addWidget(warn)
+        lay.addSpacing(6)
+        cancel = QPushButton("Cancel")
+        ok = QPushButton("Sign")
+        ok.setObjectName("Primary")
+        ok.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        self.pin.textChanged.connect(lambda s: ok.setEnabled(bool(s)))
+        ok.setEnabled(False)
+        lay.addWidget(hbox("stretch", cancel, ok))
+
+
+class _Bridge(QObject):
+    identities = Signal(list, list)     # identities, warnings — from the worker thread
+    signed = Signal(str, str)           # destination path, signer name
+    failed = Signal(str)
+    validated = Signal(str, object)     # pdf path, verify.DocInfo
+
+
+# ───────────────────────────── main window ─────────────────────────────
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.resize(1360, 880)
+        self.setMinimumSize(980, 640)
+        self.doc = self.path = None
+        self.zoom = 1.0
+        self.zoom_built = 1.0
+        self.fit_mode = "width"
+        self.sign_mode = False
+        self.page_items = []
+        self._page_tops = []
+        self._loaded = set()
+        self.pending = {}
+        self.identities = []
+        self.current_page = 0
+        self._thumb_gen = 0
+        self.render_gen = 0
+        self.renderer = PageRenderer()
+        self.renderer.rendered.connect(self._on_rendered)
+        self._zoom_timer = QTimer(self, singleShot=True, interval=180)
+        self._zoom_timer.timeout.connect(self._commit_zoom)
+        self._icon_targets = []
+        self._signing = False
+        self._refreshing = self._refresh_again = False
+
+        self._bridge = _Bridge()
+        self._bridge.identities.connect(self._identities_ready)
+        self._bridge.signed.connect(self._signed)
+        self._bridge.failed.connect(self._sign_failed)
+        self._bridge.validated.connect(self._validated)
+        self.sig_infos = []
+        self.doc_info = verify.DocInfo()
+        self.chosen_fields = set()          # names of prepared (empty) fields the user will sign
+        self._just_signed = None
+
+        self._preview_timer = QTimer(self, singleShot=True, interval=250)
+        self._preview_timer.timeout.connect(self.update_preview)
+        self._build_ui()
+        self._build_menus()
+        self.apply_theme()
+        try:
+            QApplication.styleHints().colorSchemeChanged.connect(lambda *_: self.apply_theme())
+        except Exception:
+            pass
+
+        self._readers = tokens.connected_readers()
+        self.refresh_identities(manual=False)
+        self._watcher = QTimer(self)
+        self._watcher.timeout.connect(self._watch_tokens)
+        self._watcher.start(2000)
+        self.setAcceptDrops(True)
+        self.update_state()
+
+    # ---------- building ----------
+    def _tool(self, icon_name, tip, slot=None, checkable=False, text=None):
+        b = QToolButton()
+        b.setToolTip(tip)
+        b.setCheckable(checkable)
+        b.setIconSize(QSize(20, 20))
+        b.setCursor(Qt.PointingHandCursor)
+        if text:
+            b.setText(text)
+            b.setObjectName("TextTool")
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        if slot:
+            b.clicked.connect(slot)
+        self._icon_targets.append((b, icon_name, "icon"))
+        return b
+
+    def _button(self, text, icon_name=None, primary=False, slot=None):
+        b = QPushButton(text)
+        b.setCursor(Qt.PointingHandCursor)
+        if primary:
+            b.setObjectName("Primary")
+        if icon_name:
+            b.setIconSize(QSize(16, 16))
+            self._icon_targets.append((b, icon_name, "white" if primary else "icon"))
+        if slot:
+            b.clicked.connect(slot)
+        return b
+
+    def _build_ui(self):
+        central = QWidget()
+        central.setObjectName("Central")
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header())
+        root.addWidget(self._build_toolbar())
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._build_left())
+        body.addWidget(self._build_center(), 1)
+        body.addWidget(self._build_right())
+        root.addLayout(body, 1)
+        self.setCentralWidget(central)
+        self.statusBar().setSizeGripEnabled(False)
+
+    def _build_header(self):
+        h = QWidget()
+        h.setObjectName("Header")
+        h.setFixedHeight(54)
+        lay = QHBoxLayout(h)
+        lay.setContentsMargins(16, 0, 12, 0)
+        lay.setSpacing(10)
+        self.logo = QLabel()
+        self.logo.setPixmap(icons.logo(28))
+        lay.addWidget(self.logo)
+        lay.addWidget(label(APP_NAME, "AppTitle"))
+        div = QFrame()
+        div.setObjectName("Divider")
+        div.setFixedHeight(22)
+        lay.addSpacing(4)
+        lay.addWidget(div)
+        lay.addSpacing(4)
+        self.doc_title = label("No document open", "DocTitle")
+        lay.addWidget(self.doc_title)
+        lay.addStretch(1)
+        lay.addWidget(self._button("Open", "open", slot=self.open_dialog))
+        self.header_sign = self._button("Sign document", "pen", primary=True, slot=self.sign)
+        lay.addWidget(self.header_sign)
+        lay.addWidget(self._tool("info", "About PDF Signer", self.show_about))
+        return h
+
+    def _build_toolbar(self):
+        bar = QWidget()
+        bar.setObjectName("Toolbar")
+        bar.setFixedHeight(46)
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(10, 0, 10, 0)
+        lay.setSpacing(4)
+
+        self.btn_thumbs = self._tool("sidebar", "Page thumbnails", checkable=True)
+        self.btn_thumbs.setChecked(True)
+        self.btn_thumbs.toggled.connect(lambda on: self.left.setVisible(on))
+        lay.addWidget(self.btn_thumbs)
+        lay.addSpacing(8)
+        self.btn_select = self._tool("pointer", "Select and move (Esc)", checkable=True, text="Select")
+        self.btn_field = self._tool("field", "Add signature field (F)", checkable=True, text="Signature field")
+        self.btn_select.clicked.connect(lambda: self.set_tool("select"))
+        self.btn_field.clicked.connect(lambda: self.set_tool("field"))
+        self.btn_select.setChecked(True)
+        lay.addWidget(self.btn_select)
+        lay.addWidget(self.btn_field)
+        self.btn_delete = self._tool("trash", "Delete selected field (⌫)", self.delete_selected)
+        lay.addWidget(self.btn_delete)
+        lay.addStretch(1)
+
+        self.btn_prev = self._tool("chev_left", "Previous page", lambda: self.go_to_page(self.current_page - 1))
+        self.page_edit = QLineEdit("0")
+        self.page_edit.setObjectName("PageEdit")
+        self.page_edit.setFixedWidth(42)
+        self.page_edit.setAlignment(Qt.AlignCenter)
+        self.page_edit.returnPressed.connect(self._page_entered)
+        self.page_total = label("/ 0", "Muted")
+        self.btn_next = self._tool("chev_right", "Next page", lambda: self.go_to_page(self.current_page + 1))
+        for w in (self.btn_prev, self.page_edit, self.page_total, self.btn_next):
+            lay.addWidget(w)
+        lay.addSpacing(14)
+        self.btn_zoom_out = self._tool("zoom_out", "Zoom out (⌘−)", lambda: self.set_zoom(self.zoom / 1.2))
+        self.zoom_box = QComboBox()
+        self.zoom_box.setObjectName("ZoomBox")
+        self.zoom_box.setEditable(True)
+        self.zoom_box.setFixedWidth(108)
+        self.zoom_box.addItems([f"{z}%" for z in ZOOM_PRESETS] + ["Fit width", "Fit page"])
+        self.zoom_box.activated.connect(lambda i: self._zoom_entered(self.zoom_box.itemText(i)))
+        self.zoom_box.lineEdit().returnPressed.connect(lambda: self._zoom_entered(self.zoom_box.currentText()))
+        self.btn_zoom_in = self._tool("zoom_in", "Zoom in (⌘+)", lambda: self.set_zoom(self.zoom * 1.2))
+        self.btn_fit_w = self._tool("fit_width", "Fit width", self.fit_width)
+        self.btn_fit_p = self._tool("fit_page", "Fit page", self.fit_page)
+        for w in (self.btn_zoom_out, self.zoom_box, self.btn_zoom_in, self.btn_fit_w, self.btn_fit_p):
+            lay.addWidget(w)
+        lay.addStretch(1)
+        self.btn_panel = self._tool("panel", "Signing panel", checkable=True)
+        self.btn_panel.setChecked(True)
+        self.btn_panel.toggled.connect(lambda on: self.right.setVisible(on))
+        lay.addWidget(self.btn_panel)
+        return bar
+
+    def _build_left(self):
+        self.left = QWidget()
+        self.left.setObjectName("LeftPanel")
+        self.left.setFixedWidth(232)
+        lay = QVBoxLayout(self.left)
+        lay.setContentsMargins(10, 12, 10, 10)
+        lay.setSpacing(10)
+        seg = QFrame()
+        seg.setObjectName("SegBar")
+        sl = QHBoxLayout(seg)
+        sl.setContentsMargins(3, 3, 3, 3)
+        sl.setSpacing(2)
+        self.seg_pages = QPushButton("Pages")
+        self.seg_sigs = QPushButton("Signatures")
+        for i, b in enumerate((self.seg_pages, self.seg_sigs)):
+            b.setObjectName("Seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, i=i: self.show_left_tab(i))
+            sl.addWidget(b, 1)
+        self.seg_pages.setChecked(True)
+        lay.addWidget(seg)
+        self.left_stack = QStackedWidget()
+
+        self.thumbs = QListWidget()
+        self.thumbs.setObjectName("Thumbs")
+        self.thumbs.setViewMode(QListWidget.IconMode)
+        self.thumbs.setFlow(QListWidget.TopToBottom)
+        self.thumbs.setWrapping(False)
+        self.thumbs.setMovement(QListWidget.Static)
+        self.thumbs.setResizeMode(QListWidget.Adjust)
+        self.thumbs.setIconSize(QSize(150, 190))
+        self.thumbs.setSpacing(4)
+        self.thumbs.setUniformItemSizes(True)
+        self.thumbs.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.thumbs.itemClicked.connect(lambda it: self.go_to_page(self.thumbs.row(it)))
+        self.left_stack.addWidget(self.thumbs)
+
+        sigs = QWidget()
+        sv = QVBoxLayout(sigs)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(8)
+        self.validate_btn = self._button("Validate all", "refresh", slot=self.validate_signatures)
+        self.validate_btn.setObjectName("Link")
+        sv.addWidget(self.validate_btn)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        holder = QWidget()
+        self.sig_list = QVBoxLayout(holder)
+        self.sig_list.setContentsMargins(0, 0, 0, 0)
+        self.sig_list.setSpacing(8)
+        self.sig_list.addStretch(1)
+        scroll.setWidget(holder)
+        sv.addWidget(scroll, 1)
+        self.left_stack.addWidget(sigs)
+        lay.addWidget(self.left_stack, 1)
+        return self.left
+
+    def show_left_tab(self, i):
+        self.left_stack.setCurrentIndex(i)
+        self.seg_pages.setChecked(i == 0)
+        self.seg_sigs.setChecked(i == 1)
+        if not self.left.isVisible():
+            self.btn_thumbs.setChecked(True)
+
+    def _build_center(self):
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_welcome())
+        docw = QWidget()
+        docw.setObjectName("Canvas")
+        v = QVBoxLayout(docw)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.banner = QFrame()
+        self.banner.setObjectName("Banner")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(16, 9, 10, 9)
+        bl.setSpacing(10)
+        self.banner_icon = QLabel()
+        self.banner_text = label("", wrap=True)
+        self.banner_text.setTextFormat(Qt.RichText)
+        self.banner_action = QPushButton()
+        self.banner_action.setCursor(Qt.PointingHandCursor)
+        self.banner_action.clicked.connect(lambda: self._banner_slot and self._banner_slot())
+        self._banner_slot = None
+        self.banner_close = self._tool("close", "Dismiss", lambda: self.banner.hide())
+        bl.addWidget(self.banner_icon)
+        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_action)
+        bl.addWidget(self.banner_close)
+        self.banner.hide()
+        v.addWidget(self.banner)
+        self.view = PdfView(self)
+        v.addWidget(self.view, 1)
+        self.stack.addWidget(docw)
+        return self.stack
+
+    def _build_welcome(self):
+        page = QWidget()
+        page.setObjectName("Canvas")
+        outer = QVBoxLayout(page)
+        outer.addStretch(1)
+        card = QFrame()
+        card.setObjectName("WelcomeCard")
+        card.setFixedWidth(520)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(36, 36, 36, 30)
+        lay.setSpacing(12)
+        lg = QLabel()
+        lg.setPixmap(icons.logo(64))
+        lay.addWidget(lg, alignment=Qt.AlignHCenter)
+        title = label("Sign PDFs with your digital certificate", "WelcomeTitle")
+        title.setAlignment(Qt.AlignCenter)
+        title.setWordWrap(True)
+        lay.addWidget(title)
+        sub = label(f"Works with any USB token (ProxKey, HyperPKI, ePass, eMudhra…) or {certstore.STORE_NAME} certificate.",
+                    "Muted", wrap=True)
+        sub.setAlignment(Qt.AlignCenter)
+        lay.addWidget(sub)
+        lay.addSpacing(6)
+        btn = self._button("Open a PDF", "open", primary=True, slot=self.open_dialog)
+        btn.setObjectName("Primary")
+        btn.setMinimumHeight(40)
+        lay.addWidget(btn, alignment=Qt.AlignHCenter)
+        drop = label("or drop a PDF anywhere in this window", "DropHint")
+        drop.setAlignment(Qt.AlignCenter)
+        drop.setMinimumHeight(54)
+        lay.addWidget(drop)
+        self.recent_title = label("RECENT", "PanelHeading")
+        lay.addSpacing(4)
+        lay.addWidget(self.recent_title)
+        self.recent = QListWidget()
+        self.recent.setObjectName("Recent")
+        self.recent.setIconSize(QSize(18, 18))
+        self.recent.setMaximumHeight(200)
+        self.recent.itemClicked.connect(lambda it: self.open_pdf(it.data(Qt.UserRole)))
+        lay.addWidget(self.recent)
+        outer.addWidget(card, alignment=Qt.AlignHCenter)
+        outer.addStretch(2)
+        return page
+
+    def _build_right(self):
+        self.right = QWidget()
+        self.right.setObjectName("RightPanel")
+        self.right.setFixedWidth(340)
+        outer = QVBoxLayout(self.right)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(12)
+        title_row = QHBoxLayout()
+        self.panel_icon = QLabel()
+        title_row.addWidget(self.panel_icon)
+        title_row.addWidget(label("Digital signature", "PanelTitle"))
+        title_row.addStretch(1)
+        lay.addLayout(title_row)
+        lay.addWidget(label("Place a field, pick your certificate and sign.", "Muted", wrap=True))
+
+        # 1 — fields
+        c1 = Card(1, "Place signature")
+        c1.add(label("Click or drag on the page where the signature should appear. "
+                     "Drag a field to move it; use its corner to resize.", "Small", wrap=True))
+        self.add_field_btn = self._button("Add signature field", "plus", slot=lambda: self.set_tool("field"))
+        c1.add(self.add_field_btn)
+        self.fields_box = QVBoxLayout()
+        self.fields_box.setContentsMargins(0, 0, 0, 0)
+        self.fields_box.setSpacing(6)
+        holder = QWidget()
+        holder.setLayout(self.fields_box)
+        c1.add(holder)
+        lay.addWidget(c1)
+
+        # 2 — certificate
+        c2 = Card(2, "Certificate")
+        self.cert_chip = label("Searching…", "Chip")
+        c2.header.addWidget(self.cert_chip)
+        self.combo = QComboBox()
+        self.combo.setMinimumHeight(34)
+        self.combo.currentIndexChanged.connect(self._cert_changed)
+        c2.add(self.combo)
+        self.cert_details = label("", "Small", wrap=True)
+        self.cert_details.setTextFormat(Qt.RichText)
+        c2.add(self.cert_details)
+        refresh = self._button("Refresh", "refresh", slot=lambda: self.refresh_identities(manual=True))
+        refresh.setObjectName("Link")
+        driver = self._button("Add token driver…", "plug", slot=self.add_driver)
+        driver.setObjectName("Link")
+        self.view_cert_btn = self._button("View certificate", "certificate", slot=self.view_my_certificate)
+        self.view_cert_btn.setObjectName("Link")
+        c2.add(hbox(self.view_cert_btn, "stretch"))
+        c2.add(hbox(refresh, 14, driver, "stretch"))
+        lay.addWidget(c2)
+
+        # 3 — details
+        c3 = Card(3, "Details (optional)")
+        self.reason = QLineEdit()
+        self.reason.setPlaceholderText("Reason, e.g. I approve this document")
+        self.location = QLineEdit()
+        self.location.setPlaceholderText("Location, e.g. Mumbai")
+        self.contact = QLineEdit()
+        self.contact.setPlaceholderText("Contact (email or phone)")
+        s = QSettings()
+        self.reason.setText(s.value("reason", ""))
+        self.location.setText(s.value("location", ""))
+        self.contact.setText(s.value("contact", ""))
+        for w in (self.reason, self.location, self.contact):
+            w.setMinimumHeight(32)
+            w.textChanged.connect(lambda *_: self._preview_timer.start())
+            c3.add(w)
+        self.lock_box = QCheckBox("Lock document after signing")
+        self.lock_box.setToolTip("No further changes or signatures will be allowed once you have signed.\n"
+                                 "Leave this off if others still have to sign.")
+        c3.add(self.lock_box)
+        c3.add(label("Turn this on only if you are the last person to sign. Existing signatures "
+                     "always stay valid.", "Small", wrap=True))
+        lay.addWidget(c3)
+
+        # preview
+        lay.addWidget(label("APPEARANCE", "PanelHeading"))
+        self.preview = QLabel()
+        self.preview.setObjectName("Preview")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedHeight(112)
+        lay.addWidget(self.preview)
+        lay.addStretch(1)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+
+        footer = QWidget()
+        footer.setObjectName("PanelFooter")
+        fl = QVBoxLayout(footer)
+        fl.setContentsMargins(16, 12, 16, 14)
+        fl.setSpacing(6)
+        self.sign_btn = self._button("Sign document", "pen", primary=True, slot=self.sign)
+        self.sign_btn.setObjectName("Primary")
+        self.sign_btn.setMinimumHeight(42)
+        fl.addWidget(self.sign_btn)
+        self.sign_hint = label("", "Small", wrap=True)
+        self.sign_hint.setAlignment(Qt.AlignCenter)
+        fl.addWidget(self.sign_hint)
+        outer.addWidget(footer)
+        return self.right
+
+    def _build_menus(self):
+        mb = self.menuBar()
+
+        def add(menu, text, slot, shortcut=None, checkable=False):
+            a = QAction(text, self)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            a.setCheckable(checkable)
+            a.triggered.connect(slot)
+            menu.addAction(a)
+            return a
+
+        f = mb.addMenu("File")
+        add(f, "Open…", self.open_dialog, QKeySequence.Open)
+        self.recent_menu = f.addMenu("Open Recent")
+        f.addSeparator()
+        self.act_close = add(f, "Close Document", self.close_document, QKeySequence.Close)
+        self.act_reveal = add(f, f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "Ctrl+Shift+R")
+        v = mb.addMenu("View")
+        add(v, "Zoom In", lambda: self.set_zoom(self.zoom * 1.2), QKeySequence.ZoomIn)
+        add(v, "Zoom Out", lambda: self.set_zoom(self.zoom / 1.2), QKeySequence.ZoomOut)
+        add(v, "Actual Size", lambda: self.set_zoom(1.0), "Ctrl+0")
+        add(v, "Fit Width", self.fit_width, "Ctrl+1")
+        add(v, "Fit Page", self.fit_page, "Ctrl+2")
+        v.addSeparator()
+        add(v, "Page Thumbnails", lambda: self.btn_thumbs.toggle(), "Ctrl+Alt+1")
+        add(v, "Signing Panel", lambda: self.btn_panel.toggle(), "Ctrl+Alt+2")
+        sg = mb.addMenu("Sign")
+        add(sg, "Add Signature Field", lambda: self.set_tool("field"), "F")
+        add(sg, "Select Tool", lambda: self.set_tool("select"), "V")
+        add(sg, "Delete Selected Field", self.delete_selected)
+        add(sg, "Remove All Fields", self.clear_placements)
+        sg.addSeparator()
+        add(sg, "Sign Document…", self.sign, "Ctrl+Return")
+        sg.addSeparator()
+        add(sg, "Refresh Certificates", lambda: self.refresh_identities(manual=True), "Ctrl+R")
+        add(sg, "Add Token Driver…", self.add_driver)
+        h = mb.addMenu("Help")
+        about = QAction(f"About {APP_NAME}", self)
+        about.setMenuRole(QAction.AboutRole)
+        about.triggered.connect(self.show_about)
+        h.addAction(about)
+        self._rebuild_recent()
+
+    # ---------- theme ----------
+    def apply_theme(self):
+        t = T()
+        app = QApplication.instance()
+        app.setPalette(theme.palette(t))
+        app.setStyleSheet(theme.stylesheet(t))
+        for w, name, kind in self._icon_targets:
+            color = "#FFFFFF" if kind == "white" else t["icon"]
+            w.setIcon(icons.icon(name, color, on_color=t["accent"] if kind != "white" else "#FFFFFF",
+                                 disabled_color=t["icon_muted"] if kind != "white" else t["disabled_fg"],
+                                 size=20 if isinstance(w, QToolButton) else 16))
+        self.panel_icon.setPixmap(icons.pixmap("shield", t["accent"], 22))
+        self.view.setBackgroundBrush(QBrush(QColor(t["canvas"])))
+        self._rebuild_recent()
+        self._update_banner_icon()
+        self._refresh_cert_ui()
+        if self.doc:
+            self.rebuild()
+        self.update_preview()
+
+    # ---------- certificates ----------
+    def _extra_libs(self):
+        return [p for p in (QSettings().value("pkcs11_libs") or []) if p]
+
+    def add_driver(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Choose the token's PKCS#11 driver (.dylib)", "/usr/local/lib", "PKCS#11 library (*.dylib *.so)")
+        if p:
+            QSettings().setValue("pkcs11_libs", list(dict.fromkeys(self._extra_libs() + [p])))
+            self.refresh_identities(manual=True)
+
+    def refresh_identities(self, manual=True):
+        """Re-read certificates from all tokens and the system store in a background thread."""
+        if self._refreshing:
+            self._refresh_again = True
+            return
+        self._refreshing, self._refresh_again = True, False
+        self._set_chip("busy", "Searching…")
+        extra = self._extra_libs()
+
+        def work():
+            try:
+                token_ids, warnings = tokens.list_identities_isolated(extra)
+            except Exception as ex:
+                token_ids, warnings = [], [str(ex)]
+            try:
+                kc_ids = certstore.list_identities()
+            except Exception as ex:
+                kc_ids = []
+                warnings.append(f"{certstore.STORE_NAME}: {ex}")
+            seen = {i.cert.sha256 for i in token_ids}
+            self._bridge.identities.emit(token_ids + [i for i in kc_ids if i.cert.sha256 not in seen],
+                                         warnings if manual else [])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _identities_ready(self, identities, warnings):
+        current = self.selected_identity()
+        current = current.cert.sha256 if current else QSettings().value("last_cert")
+        self.identities = identities
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        for i in identities:
+            self.combo.addItem(f"{stamp.signer_name(i.cert)}  ·  {self._source(i)}")
+        if not identities:
+            self.combo.addItem("No certificate found")
+        for n, i in enumerate(identities):
+            if i.cert.sha256 == current:
+                self.combo.setCurrentIndex(n)
+        self.combo.blockSignals(False)
+        self._refreshing = False
+        self._refresh_cert_ui()
+        self.update_preview()
+        self.update_state()
+        if warnings:
+            QMessageBox.warning(self, "Certificates", "\n".join(warnings))
+        if self._refresh_again:
+            self.refresh_identities(manual=False)
+
+    @staticmethod
+    def _source(i):
+        return i.token_label if isinstance(i, tokens.TokenIdentity) else certstore.STORE_NAME
+
+    def selected_identity(self):
+        idx = self.combo.currentIndex()
+        return self.identities[idx] if 0 <= idx < len(self.identities) else None
+
+    def _cert_changed(self, *_):
+        i = self.selected_identity()
+        if i:
+            QSettings().setValue("last_cert", i.cert.sha256)
+        self._refresh_cert_ui()
+        self.update_preview()
+
+    def view_my_certificate(self):
+        i = self.selected_identity()
+        if i:
+            sigui.CertificateDialog(self, [i.cert] + certstore.chain_for(i.cert.dump())).exec()
+
+    def _set_chip(self, kind, text):
+        self.cert_chip.setText(text)
+        set_prop(self.cert_chip, "kind", kind)
+
+    def _refresh_cert_ui(self):
+        if not hasattr(self, "cert_details"):
+            return
+        i = self.selected_identity()
+        if self._refreshing and not self.identities:
+            self._set_chip("busy", "Searching…")
+            self.cert_details.setText("Looking for connected tokens…")
+            return
+        self.view_cert_btn.setVisible(i is not None)
+        if not i:
+            self._set_chip("none", "Not found")
+            self.cert_details.setText("Plug in your USB token. It will appear here automatically.")
+            return
+        self._set_chip("ok", "Token connected" if isinstance(i, tokens.TokenIdentity) else certstore.STORE_NAME)
+        c = i.cert
+        valid_to = c.not_valid_after.astimezone().strftime("%d %b %Y")
+        expired = c.not_valid_after < datetime.now(c.not_valid_after.tzinfo)
+        issuer = c.issuer.native.get("common_name", "")
+        muted = T()["muted"]
+        rows = [("Issued by", issuer), ("Valid until", valid_to + (" (expired)" if expired else "")),
+                ("Source", self._source(i))]
+        self.cert_details.setText("<table cellspacing=0 cellpadding=2>" + "".join(
+            f"<tr><td style='color:{muted}; padding-right:10px'>{k}</td><td>{v}</td></tr>" for k, v in rows)
+            + "</table>")
+
+    def _watch_tokens(self):
+        """Refresh automatically when a token (any brand) is plugged in or removed."""
+        readers = tokens.connected_readers()
+        if readers != self._readers:
+            self._readers = readers
+            QTimer.singleShot(800, lambda: self.refresh_identities(manual=False))
+
+    def update_preview(self):
+        if not hasattr(self, "preview"):
+            return
+        i = self.selected_identity()
+        name = stamp.signer_name(i.cert) if i else "Your Name"
+        w, h = 300, 100
+        data = stamp.render(w, h, name, reason=self.reason.text(), location=self.location.text())
+        d = pymupdf.open("pdf", data)
+        dpr = self.devicePixelRatioF()
+        pix = d[0].get_pixmap(matrix=pymupdf.Matrix(dpr, dpr), alpha=False)
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+        pm = QPixmap.fromImage(img)
+        pm.setDevicePixelRatio(dpr)
+        self.preview.setPixmap(pm)
+
+    # ---------- document ----------
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for u in e.mimeData().urls():
+            if u.toLocalFile().lower().endswith(".pdf"):
+                self.open_pdf(u.toLocalFile())
+                break
+
+    def open_dialog(self):
+        start = os.path.dirname(self.path) if self.path else os.path.expanduser("~/Documents")
+        p, _ = QFileDialog.getOpenFileName(self, "Open PDF", start, "PDF documents (*.pdf)")
+        if p:
+            self.open_pdf(p)
+
+    def open_pdf(self, path, banner=True):
+        try:
+            doc = pymupdf.open(path)
+            if doc.needs_pass:
+                raise RuntimeError("This PDF is password-protected, which isn't supported yet.")
+        except Exception as ex:
+            QMessageBox.critical(self, "Couldn't open the file", str(ex))
+            return
+        if self.doc:
+            self.doc.close()
+        self.doc, self.path = doc, path
+        self.renderer.set_document(path)
+        self.view.resetTransform()
+        self._zoom_timer.stop()
+        self.pending = {}
+        self.page_items = []
+        self.current_page = 0
+        self.setWindowTitle(f"{os.path.basename(path)} — {APP_NAME}")
+        self.doc_title.setText(os.path.basename(path))
+        self.stack.setCurrentIndex(1)
+        self._add_recent(path)
+        self.banner.hide()
+        self.fit_mode = "width"
+        QTimer.singleShot(0, self.fit_width)
+        self._build_thumbs()
+        self.sig_infos = []
+        self.doc_info = verify.DocInfo()
+        self.chosen_fields = set()
+        self.lock_box.setChecked(False)
+        self._refresh_sig_list()
+        QTimer.singleShot(300, self.validate_signatures)    # after the first page is on screen
+        self.update_state()
+
+    def close_document(self):
+        if not self.doc:
+            return
+        self.doc.close()
+        self.doc = self.path = None
+        self.renderer.set_document(None)
+        self.page_items = []
+        self.pending = {}
+        self.view.scene().clear()
+        self.thumbs.clear()
+        self.sig_infos = []
+        self.doc_info = verify.DocInfo()
+        self.chosen_fields = set()
+        self._refresh_sig_list()
+        self.banner.hide()
+        self.stack.setCurrentIndex(0)
+        self.doc_title.setText("No document open")
+        self.setWindowTitle(APP_NAME)
+        self.placements_changed()
+        self.update_state()
+
+    # ---------- existing signatures ----------
+    def validate_signatures(self):
+        """Check every signature in the open PDF in the background."""
+        if not self.path:
+            return
+        path = self.path
+        self.validate_btn.setText("Validating…")
+
+        def work():
+            try:
+                infos = verify.analyse_document(path)
+            except Exception:
+                infos = verify.DocInfo()
+            self._bridge.validated.emit(path, infos)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _validated(self, path, info):
+        self.validate_btn.setText("Validate all")
+        if path != self.path:
+            return
+        self.doc_info = info
+        self.sig_infos = info.signatures
+        self.chosen_fields &= {f.name for f in info.empty_fields}
+        self._add_overlays()
+        self._refresh_sig_list()
+        self.placements_changed()
+        just = self._just_signed
+        self._just_signed = None
+        saved = f"Saved as {os.path.basename(just[0])}. " if just else ""
+        finder = (f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "reveal")
+        if info.locked:
+            self.show_banner("error" if not just else "success",
+                             f"{saved}<b>This document is locked.</b> {info.locked_by} locked it when signing, "
+                             "so no further changes or signatures are allowed.", *(finder if just else (None,)))
+            return
+        empty = info.empty_fields
+        field_note = ""
+        if empty:
+            field_note = (f" It has {len(empty)} empty signature field{'s' if len(empty) > 1 else ''} prepared "
+                          "for signing — click <b>Sign here</b> on the page to use it.")
+        if not info.signatures:
+            if just:
+                self.show_banner("success", f"<b>Signed by {just[1]}.</b> Saved as {os.path.basename(just[0])}",
+                                 *finder)
+            elif empty:
+                self.show_banner("info", field_note.strip().replace("It has", "This document has"),
+                                 "Go to field", lambda: self.go_to_field(empty[0]), "chev_right")
+            else:
+                self.banner.hide()
+            return
+        kind, text = verify.summary(info.signatures)
+        if just:
+            self.show_banner(kind, saved + text, *finder)
+        elif empty:
+            self.show_banner(kind, text + field_note, "Go to field", lambda: self.go_to_field(empty[0]),
+                             "chev_right")
+        else:
+            self.show_banner(kind, text, "Signature panel", lambda: self.show_left_tab(1), "list")
+
+    def _add_overlays(self):
+        for it in self.view.scene().items():
+            if isinstance(it, (sigui.SignatureOverlay, sigui.EmptyFieldOverlay)):
+                it.setParentItem(None)
+                self.view.scene().removeItem(it)
+        if not self.doc or not self.page_items:
+            return
+        for info in self.sig_infos:
+            if info.page is None or info.page >= len(self.page_items):
+                continue
+            page = self.doc[info.page]
+            r = info.rect * page.rotation_matrix      # unrotated widget rect -> displayed page space
+            r.normalize()
+            z = self.zoom_built
+            sigui.SignatureOverlay(QRectF(r.x0 * z, r.y0 * z, r.width * z, r.height * z),
+                                   self.page_items[info.page], info, self.show_signature)
+        for f in self.doc_info.empty_fields:
+            if f.page >= len(self.page_items):
+                continue
+            r = f.rect * self.doc[f.page].rotation_matrix
+            r.normalize()
+            z = self.zoom_built
+            sigui.EmptyFieldOverlay(QRectF(r.x0 * z, r.y0 * z, r.width * z, r.height * z),
+                                    self.page_items[f.page], f, f.name in self.chosen_fields,
+                                    self.toggle_empty_field)
+
+    def toggle_empty_field(self, field):
+        if self.doc_info.locked:
+            return
+        self.chosen_fields ^= {field.name}
+        for it in self.view.scene().items():
+            if isinstance(it, sigui.EmptyFieldOverlay) and it.field.name == field.name:
+                it.chosen = field.name in self.chosen_fields
+                it.update()
+        self.placements_changed()
+
+    def go_to_field(self, field):
+        for it in self.view.scene().items():
+            if isinstance(it, sigui.EmptyFieldOverlay) and it.field.name == field.name:
+                self.view.centerOn(it)
+                self.render_visible()
+                return
+        self.go_to_page(field.page)
+
+    def _chosen_empty_fields(self):
+        return [f for f in self.doc_info.empty_fields if f.name in self.chosen_fields]
+
+    def _refresh_sig_list(self):
+        lay = self.sig_list
+        while lay.count() > 1:
+            w = lay.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        t = T()
+        self.seg_sigs.setText(f"Signatures ({len(self.sig_infos)})" if self.sig_infos else "Signatures")
+        if not self.sig_infos:
+            lay.insertWidget(0, label("This document has no digital signatures." if self.doc
+                                      else "Open a PDF to see its signatures.", "Small", wrap=True))
+            return
+        for n, info in enumerate(self.sig_infos):
+            row = QFrame()
+            row.setObjectName("SigRow")
+            row.setCursor(Qt.PointingHandCursor)
+            rl = QVBoxLayout(row)
+            rl.setContentsMargins(10, 9, 10, 9)
+            rl.setSpacing(4)
+            top = QHBoxLayout()
+            top.setSpacing(8)
+            b = QLabel()
+            b.setPixmap(icons.badge(info.status, sigui.status_color(info.status), 18))
+            top.addWidget(b)
+            name = label(info.signer or info.field_name)
+            name.setStyleSheet("font-weight:650;")
+            top.addWidget(name, 1)
+            rl.addLayout(top)
+            st = label(sigui.STATUS_WORD[info.status], "Small")
+            st.setStyleSheet(f"color:{sigui.status_color(info.status)}; font-weight:600;")
+            rl.addWidget(st)
+            when = info.signing_time.astimezone().strftime("%d %b %Y, %H:%M") if info.signing_time else ""
+            where = f"Page {info.page + 1}" if info.page is not None else "Invisible signature"
+            rl.addWidget(label(f"{where}  ·  {when}", "Small", wrap=True))
+            row.mousePressEvent = lambda e, info=info: self.show_signature(info)
+            lay.insertWidget(n, row)
+
+    def show_signature(self, info):
+        if info.page is not None and self.page_items:
+            self.go_to_page(info.page)
+        sigui.SignatureDialog(self, info, self.path).exec()
+
+    def show_banner(self, kind, html, action=None, slot=None, action_icon=None):
+        set_prop(self.banner, "kind", kind)
+        self._banner_kind = kind
+        self._update_banner_icon()
+        self.banner_text.setText(html)
+        self._banner_slot = slot
+        self.banner_action.setVisible(bool(action))
+        if action:
+            self.banner_action.setText(action)
+            self.banner_action.setIcon(icons.icon(action_icon or "reveal", T()["icon"], size=16))
+        self.banner.show()
+
+    def _update_banner_icon(self):
+        t = T()
+        kind = getattr(self, "_banner_kind", "info")
+        badge = {"success": ("valid", t["success"]), "warn": ("unknown", t["warn"]),
+                 "error": ("invalid", t["danger"])}.get(kind)
+        self.banner_icon.setPixmap(icons.badge(*badge, 20) if badge else icons.pixmap("shield", t["accent"], 20))
+
+    def _reveal_current(self):
+        if self.path:
+            osutil.reveal(self.path)
+
+    # recent files
+    def _add_recent(self, path):
+        s = QSettings()
+        rec = [p for p in (s.value("recent") or []) if p != path]
+        s.setValue("recent", [path] + rec[:MAX_RECENT - 1])
+        self._rebuild_recent()
+
+    def _rebuild_recent(self):
+        if not hasattr(self, "recent"):
+            return
+        rec = [p for p in (QSettings().value("recent") or []) if os.path.isfile(p)]
+        self.recent.clear()
+        ic = icons.icon("file", T()["muted"], size=18)
+        for p in rec:
+            it = QListWidgetItem(ic, f"{os.path.basename(p)}")
+            it.setToolTip(p)
+            it.setData(Qt.UserRole, p)
+            self.recent.addItem(it)
+        self.recent.setVisible(bool(rec))
+        self.recent_title.setVisible(bool(rec))
+        if hasattr(self, "recent_menu"):
+            self.recent_menu.clear()
+            for p in rec:
+                self.recent_menu.addAction(os.path.basename(p), lambda p=p: self.open_pdf(p))
+            self.recent_menu.setEnabled(bool(rec))
+
+    # ---------- page layout & rendering ----------
+    def _zoom_entered(self, text):
+        text = text.strip().lower()
+        if text.startswith("fit w"):
+            return self.fit_width()
+        if text.startswith("fit p"):
+            return self.fit_page()
+        try:
+            self.set_zoom(float(text.rstrip("%")) / 100)
+        except ValueError:
+            self._sync_zoom_box()
+
+    def _sync_zoom_box(self):
+        self.zoom_box.blockSignals(True)
+        self.zoom_box.setEditText(f"{round(self.zoom * 100)}%")
+        self.zoom_box.blockSignals(False)
+
+    def fit_width(self):
+        if not self.doc:
+            return
+        self.fit_mode = "width"
+        w = max(self.doc[i].rect.width for i in range(min(len(self.doc), 5)))
+        self._apply_zoom((self.view.viewport().width() - 2 * GAP - 12) / w)
+
+    def fit_page(self):
+        if not self.doc:
+            return
+        self.fit_mode = "page"
+        r = self.doc[self.current_page].rect
+        vp = self.view.viewport()
+        self._apply_zoom(min((vp.width() - 2 * GAP) / r.width, (vp.height() - 2 * GAP) / r.height))
+
+    def set_zoom(self, z):
+        self.fit_mode = None
+        self._apply_zoom(z)
+
+    def _apply_zoom(self, z):
+        """Zoom instantly by scaling the view; re-render sharp pages once zooming pauses."""
+        if not self.doc:
+            return
+        self.zoom = min(max(z, 0.1), 6.0)
+        self._sync_zoom_box()
+        if not self.page_items:
+            self.rebuild()
+            self.go_to_page(0)
+            return
+        center = self.view.mapToScene(self.view.viewport().rect().center())
+        f = self.zoom / self.zoom_built
+        self.view.setTransform(QTransform.fromScale(f, f))
+        self.view.centerOn(center)
+        self._zoom_timer.start()
+
+    def _commit_zoom(self):
+        if not self.page_items:
+            return
+        center = self.view.mapToScene(self.view.viewport().rect().center())
+        page = max(bisect.bisect_right(self._page_tops, center.y()) - 1, 0)
+        old = self.zoom_built
+        rel_y = (center.y() - self.page_items[page].y()) / old
+        rel_x = center.x() / old
+        self.view.resetTransform()
+        self.rebuild()
+        self.view.centerOn(rel_x * self.zoom, self.page_items[page].y() + rel_y * self.zoom)
+        self.render_visible()
+
+    def on_view_resized(self):
+        if self.doc and self.fit_mode:
+            QTimer.singleShot(0, self.fit_width if self.fit_mode == "width" else self.fit_page)
+
+    def _collect_rects(self):
+        out = {}
+        z = self.zoom_built
+        for pi, item in enumerate(self.page_items):
+            for ch in item.childItems():
+                if isinstance(ch, PlacementItem):
+                    p, r = ch.pos(), ch.rect()
+                    out.setdefault(pi, []).append(
+                        pymupdf.Rect(p.x() / z, p.y() / z, (p.x() + r.width()) / z, (p.y() + r.height()) / z))
+        return out
+
+    def rebuild(self):
+        if not self.doc:
+            return
+        if self.page_items:
+            self.pending = self._collect_rects()
+        old_pixmaps = {i: it.pixmap for i, it in enumerate(self.page_items) if it.pixmap is not None}
+        t = T()
+        sc = self.view.scene()
+        sc.clear()
+        self.page_items = []
+        self._page_tops = []
+        self._loaded = set(old_pixmaps)
+        self.zoom_built = self.zoom
+        self.render_gen += 1
+        self.renderer.cancel("page")
+        y = GAP
+        sizes = [(p.rect.width * self.zoom, p.rect.height * self.zoom) for p in self.doc]
+        maxw = max(w for w, _ in sizes)
+        shadow = QColor(*t["shadow"])
+        for i, (w, h) in enumerate(sizes):
+            x = (maxw - w) / 2
+            for off, alpha in ((3, 1.0), (1.5, 0.6)):
+                s = QGraphicsRectItem(0, 0, w, h)
+                s.setPos(x, y + off)
+                c = QColor(shadow)
+                c.setAlpha(int(shadow.alpha() * alpha))
+                s.setBrush(c)
+                s.setPen(Qt.NoPen)
+                sc.addItem(s)
+            item = PageItem(w, h, t["page_border"])
+            item.setPos(x, y)
+            if i in old_pixmaps:
+                item.set_pixmap(old_pixmaps[i])  # stretched until the sharp render arrives
+            sc.addItem(item)
+            self.page_items.append(item)
+            self._page_tops.append(y)
+            y += h + GAP
+        sc.setSceneRect(-GAP, 0, maxw + 2 * GAP, y)
+        for pi, rects in self.pending.items():
+            if pi < len(self.page_items):
+                for rc in rects:
+                    self._make_item(self.page_items[pi], QRectF(
+                        rc.x0 * self.zoom, rc.y0 * self.zoom, rc.width * self.zoom, rc.height * self.zoom))
+        self._add_overlays()
+        QTimer.singleShot(0, self.render_visible)
+        self.placements_changed()
+
+    def _pages_between(self, top, bottom):
+        """Indices of pages overlapping the scene band [top, bottom] (binary search)."""
+        i = max(bisect.bisect_right(self._page_tops, top) - 1, 0)
+        out = []
+        while i < len(self.page_items) and self._page_tops[i] <= bottom:
+            out.append(i)
+            i += 1
+        return out
+
+    def render_visible(self, *_):
+        """Queue sharp renders for pages near the viewport; free memory of pages far away."""
+        if not self.doc or not self.page_items:
+            return
+        vis = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+        h = vis.height()
+        scale = self.zoom_built * self.devicePixelRatioF()
+        visible = self._pages_between(vis.top(), vis.bottom())
+        nearby = [i for i in self._pages_between(vis.top() - h, vis.bottom() + h) if i not in visible]
+        for i in visible + nearby:                      # on-screen pages first
+            it = self.page_items[i]
+            if it.rendered_zoom != self.zoom_built and it.requested_gen != self.render_gen:
+                it.requested_gen = self.render_gen
+                self.renderer.request(self.render_gen, "page", i, scale)
+                self._loaded.add(i)
+        keep = set(self._pages_between(vis.top() - 4 * h, vis.bottom() + 4 * h))
+        for i in list(self._loaded - keep):
+            it = self.page_items[i]
+            it.set_pixmap(None)
+            it.rendered_zoom = it.requested_gen = None
+            self._loaded.discard(i)
+
+    def _on_rendered(self, gen, kind, index, img):
+        dpr = self.devicePixelRatioF()
+        if kind == "page":
+            if gen != self.render_gen or index >= len(self.page_items):
+                return
+            pm = QPixmap.fromImage(img)
+            pm.setDevicePixelRatio(dpr)
+            it = self.page_items[index]
+            it.rendered_zoom = self.zoom_built
+            it.set_pixmap(pm)
+        elif gen == self._thumb_gen and index < self.thumbs.count():
+            box = self.thumbs.iconSize()
+            canvas = QPixmap(int(box.width() * dpr), int(box.height() * dpr))
+            canvas.fill(Qt.transparent)
+            p = QPainter(canvas)
+            x, y = (canvas.width() - img.width()) / 2, (canvas.height() - img.height()) / 2
+            p.fillRect(QRectF(x + 1, y + 2, img.width(), img.height()), QColor(0, 0, 0, 30))
+            p.drawImage(QPointF(x, y), img)
+            p.setPen(QPen(QColor(T()["page_border"]), 1))
+            p.drawRect(QRectF(x, y, img.width() - 1, img.height() - 1))
+            p.end()
+            canvas.setDevicePixelRatio(dpr)
+            ic = QIcon(canvas)
+            ic.addPixmap(canvas, QIcon.Selected)   # no selection tint over the page
+            self.thumbs.item(index).setIcon(ic)
+
+    def on_scroll(self, *_):
+        self.render_visible()
+        if not self.page_items:
+            return
+        center = self.view.mapToScene(self.view.viewport().rect().center()).y()
+        cur = max(bisect.bisect_right(self._page_tops, center + GAP / 2) - 1, 0)
+        if cur != self.current_page:
+            self.current_page = cur
+            self._sync_page_ui()
+
+    def _sync_page_ui(self):
+        n = len(self.doc) if self.doc else 0
+        self.page_edit.setText(str(self.current_page + 1 if n else 0))
+        self.page_total.setText(f"/ {n}")
+        self.btn_prev.setEnabled(n > 0 and self.current_page > 0)
+        self.btn_next.setEnabled(n > 0 and self.current_page < n - 1)
+        if n and self.thumbs.count() == n:
+            self.thumbs.blockSignals(True)
+            self.thumbs.setCurrentRow(self.current_page)
+            self.thumbs.blockSignals(False)
+
+    def _page_entered(self):
+        try:
+            self.go_to_page(int(self.page_edit.text()) - 1)
+        except ValueError:
+            self._sync_page_ui()
+
+    def go_to_page(self, i, select_thumb=True):
+        if not self.page_items:
+            return
+        i = min(max(i, 0), len(self.page_items) - 1)
+        self.view.verticalScrollBar().setValue(int(self.page_items[i].y() - GAP))
+        self.current_page = i
+        self._sync_page_ui()
+        self.render_visible()
+
+    def _build_thumbs(self):
+        self._thumb_gen += 1
+        self.renderer.cancel("thumb")
+        self.thumbs.clear()
+        box = self.thumbs.iconSize()
+        blank = QPixmap(box)
+        blank.fill(Qt.transparent)
+        dpr = self.devicePixelRatioF()
+        for i in range(len(self.doc)):
+            self.thumbs.addItem(QListWidgetItem(blank, str(i + 1)))
+            r = self.doc[i].rect
+            self.renderer.request(self._thumb_gen, "thumb", i,
+                                  min(box.width() / r.width, box.height() / r.height) * dpr)
+        self._sync_page_ui()
+
+    # ---------- signature fields ----------
+    def set_tool(self, tool):
+        self.sign_mode = tool == "field" and self.doc is not None
+        self.btn_field.setChecked(self.sign_mode)
+        self.btn_select.setChecked(not self.sign_mode)
+        self.add_field_btn.setCheckable(True)
+        self.add_field_btn.setChecked(self.sign_mode)
+        self.view.viewport().setCursor(Qt.CrossCursor if self.sign_mode else Qt.ArrowCursor)
+        if self.sign_mode:
+            self.statusBar().showMessage("Click or drag on a page to place a signature field. Press Esc when done.")
+        else:
+            self.statusBar().clearMessage()
+
+    def _make_item(self, page_item, rect):
+        it = PlacementItem(rect.width(), rect.height(), page_item, self)
+        it.setPos(rect.topLeft())
+        return it
+
+    def add_placement(self, page_item, rect):
+        it = self._make_item(page_item, rect)
+        self.view.scene().clearSelection()
+        it.setSelected(True)
+        self.set_tool("select")
+        self.placements_changed()
+
+    def _placement_items(self):
+        return [c for p in self.page_items for c in p.childItems() if isinstance(c, PlacementItem)]
+
+    def remove_items(self, items):
+        for it in items:
+            it.setParentItem(None)
+            self.view.scene().removeItem(it)
+        self.placements_changed()
+
+    def delete_selected(self):
+        self.remove_items([i for i in self.view.scene().selectedItems() if isinstance(i, PlacementItem)])
+
+    def clear_placements(self):
+        self.remove_items(self._placement_items())
+        self.pending = {}
+
+    def selection_changed(self):
+        QTimer.singleShot(0, self._refresh_field_list)
+
+    def placements_changed(self):
+        QTimer.singleShot(0, self._refresh_field_list)
+        QTimer.singleShot(0, self.update_state)
+
+    def _refresh_field_list(self):
+        while self.fields_box.count():
+            w = self.fields_box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        items = self._placement_items()
+        t = T()
+        prepared = self._chosen_empty_fields()
+        if not items and not prepared:
+            self.fields_box.addWidget(label("No signature fields yet.", "Small"))
+        for f in prepared:
+            row = QFrame()
+            row.setObjectName("FieldRow")
+            row.setProperty("selected", "true")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(10, 6, 4, 6)
+            ic = QLabel()
+            ic.setPixmap(icons.badge("valid", t["accent"], 16))
+            rl.addWidget(ic)
+            bold = QFont()
+            bold.setBold(True)
+            txt = label(QFontMetrics(bold).elidedText(f.name, Qt.ElideRight, 150))
+            txt.setStyleSheet("font-weight:600;")
+            txt.setToolTip(f"“{f.name}” — signature field prepared in the document")
+            txt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            rl.addWidget(txt, 1)
+            rl.addWidget(label(f"Page {f.page + 1}", "Small"))
+            rl.addStretch(1)
+            go = QToolButton()
+            go.setIcon(icons.icon("chev_right", t["icon"], size=16))
+            go.setToolTip("Show on page")
+            go.clicked.connect(lambda _=False, f=f: self.go_to_field(f))
+            rm = QToolButton()
+            rm.setIcon(icons.icon("close", t["icon"], size=16))
+            rm.setToolTip("Don't sign this field")
+            rm.clicked.connect(lambda _=False, f=f: self.toggle_empty_field(f))
+            rl.addWidget(go)
+            rl.addWidget(rm)
+            self.fields_box.addWidget(row)
+        for n, it in enumerate(items, 1):
+            page = self.page_items.index(it.parentItem()) + 1
+            row = QFrame()
+            row.setObjectName("FieldRow")
+            row.setProperty("selected", "true" if it.isSelected() else "false")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(10, 6, 4, 6)
+            ic = QLabel()
+            ic.setPixmap(icons.pixmap("pen", t["accent"], 16))
+            rl.addWidget(ic)
+            txt = label(f"Signature {n}")
+            txt.setStyleSheet("font-weight:600;")
+            rl.addWidget(txt)
+            rl.addWidget(label(f"Page {page}", "Small"))
+            rl.addStretch(1)
+            go = QToolButton()
+            go.setIcon(icons.icon("chev_right", t["icon"], size=16))
+            go.setToolTip("Show on page")
+            go.clicked.connect(lambda _=False, it=it: self._focus_item(it))
+            rm = QToolButton()
+            rm.setIcon(icons.icon("trash", t["icon"], size=16))
+            rm.setToolTip("Remove field")
+            rm.clicked.connect(lambda _=False, it=it: self.remove_items([it]))
+            rl.addWidget(go)
+            rl.addWidget(rm)
+            self.fields_box.addWidget(row)
+
+    def _focus_item(self, it):
+        self.view.scene().clearSelection()
+        it.setSelected(True)
+        self.view.centerOn(it)
+
+    def _pdf_placements(self):
+        rects = self._collect_rects()
+        out = []
+        for pi in sorted(rects):
+            page = self.doc[pi]
+            to_pdf = ~page.transformation_matrix
+            for r in rects[pi]:
+                q = (r * page.derotation_matrix) * to_pdf   # displayed -> unrotated -> PDF user space
+                q.normalize()
+                out.append(signing.Placement(pi, (q.x0, q.y0, q.x1, q.y1)))
+        for f in self._chosen_empty_fields():   # pyHanko uses the field's own rectangle; box sizes the stamp
+            out.append(signing.Placement(f.page, (0, 0, f.rect.width, f.rect.height), field_name=f.name))
+        return out
+
+    def update_state(self):
+        has_doc = self.doc is not None
+        n_fields = len(self._placement_items()) + len(self._chosen_empty_fields()) if has_doc else 0
+        locked = has_doc and self.doc_info.locked
+        ident = self.selected_identity()
+        for w in (self.btn_select, self.btn_field, self.btn_delete, self.btn_zoom_in, self.btn_zoom_out,
+                  self.btn_fit_w, self.btn_fit_p, self.zoom_box, self.page_edit, self.add_field_btn):
+            w.setEnabled(has_doc)
+        self.btn_delete.setEnabled(has_doc and bool(self.view.scene().selectedItems()))
+        self.act_close.setEnabled(has_doc)
+        self.act_reveal.setEnabled(has_doc)
+        ready = has_doc and n_fields > 0 and ident is not None and not self._signing and not locked
+        self.lock_box.setEnabled(not locked)
+        self.sign_btn.setEnabled(ready)
+        self.header_sign.setEnabled(has_doc and not self._signing)
+        if self._signing:
+            hint = "Signing… please wait."
+        elif not has_doc:
+            hint = "Open a PDF to start."
+        elif locked:
+            hint = f"Locked by {self.doc_info.locked_by} — it can't be signed again."
+        elif not n_fields:
+            hint = "Add at least one signature field."
+        elif not ident:
+            hint = "Plug in your USB token."
+        elif isinstance(ident, tokens.TokenIdentity):
+            hint = f"{n_fields} signature{'s' if n_fields > 1 else ''} · you'll be asked for the token PIN."
+        else:
+            hint = f"{n_fields} signature{'s' if n_fields > 1 else ''} · {certstore.SIGN_PROMPT}"
+        self.sign_hint.setText(hint)
+        self._sync_page_ui()
+
+    # ---------- signing ----------
+    def sign(self):
+        if not self.doc:
+            return self.open_dialog()
+        if not self.right.isVisible():
+            self.btn_panel.setChecked(True)
+        placements = self._pdf_placements()
+        if not placements:
+            self.set_tool("field")
+            return
+        if self.doc_info.locked:
+            return QMessageBox.warning(self, "Document is locked",
+                                       f"{self.doc_info.locked_by} locked this document when signing. Adding "
+                                       "another signature would invalidate theirs.")
+        ident = self.selected_identity()
+        if not ident:
+            return QMessageBox.information(self, "No certificate",
+                                           "Plug in your USB token. It will be detected automatically.")
+        lock = self.lock_box.isChecked()
+        if lock and self.sig_infos and all(p.field_name for p in placements):
+            ans = QMessageBox.question(
+                self, "Lock document",
+                "A prepared signature field can't be locked without invalidating the signatures already "
+                "in this document.\n\nSign without locking? (You can lock it by adding a new signature "
+                "field with the Signature field tool instead.)",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes)
+            if ans != QMessageBox.Yes:
+                return
+            lock = False
+        base, _ = os.path.splitext(self.path)
+        dst, _ = QFileDialog.getSaveFileName(self, "Save signed PDF", base + "_signed.pdf", "PDF documents (*.pdf)")
+        if not dst:
+            return
+        if os.path.abspath(dst) == os.path.abspath(self.path):
+            return QMessageBox.warning(self, "Choose another name",
+                                       "Save the signed copy under a different name than the original.")
+        pin = None
+        if isinstance(ident, tokens.TokenIdentity):
+            dlg = PinDialog(self, ident)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            pin = dlg.pin.text()
+        s = QSettings()
+        s.setValue("reason", self.reason.text())
+        s.setValue("location", self.location.text())
+        s.setValue("contact", self.contact.text())
+        meta = (placements, self.reason.text(), self.location.text(), self.contact.text(), lock)
+        src = self.path
+        before = list(self.sig_infos) if self.doc_info is not None else None
+        has_unchosen = len(self.doc_info.empty_fields) > len(self._chosen_empty_fields())
+        self._signing = True
+        self.sign_btn.setText("Signing…")
+        self.update_state()
+        QApplication.setOverrideCursor(Qt.BusyCursor)
+
+        def work():
+            tmp = dst + ".signing-tmp"
+            try:
+                existing = before if before is not None else verify.analyse(src)
+                if isinstance(ident, tokens.TokenIdentity):
+                    with ident.signer(pin) as signer:
+                        signing.sign_pdf(src, tmp, signer, *meta)
+                else:
+                    signing.sign_pdf(src, tmp, certstore.make_signer(ident), *meta)
+                # Never save a copy that breaks someone else's signature.
+                broken = verify.damaged_by_signing(existing, tmp) if existing else []
+                if broken:
+                    hint = ("Sign the empty signature field prepared in the document instead."
+                            if has_unchosen else
+                            "The earlier signer's settings don't allow new signature fields.")
+                    raise RuntimeError(
+                        "Nothing was saved. Adding your signature would invalidate the existing signature of "
+                        f"{', '.join(broken)}.\n\n{hint}")
+                os.replace(tmp, dst)
+                self._bridge.signed.emit(dst, stamp.signer_name(ident.cert))
+            except Exception as ex:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                self._bridge.failed.emit(str(ex) or ex.__class__.__name__)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sign_done(self):
+        self._signing = False
+        QApplication.restoreOverrideCursor()
+        self.sign_btn.setText("Sign document")
+        self.update_state()
+
+    def _signed(self, dst, name):
+        self._sign_done()
+        self._just_signed = (dst, name)
+        self.open_pdf(dst, banner=False)
+        self.show_banner("success", f"<b>Signed by {name}.</b> Checking the signature…")
+
+    def _sign_failed(self, msg):
+        self._sign_done()
+        QMessageBox.critical(self, "Signing failed", msg)
+
+    def closeEvent(self, e):
+        if self._signing:
+            QMessageBox.information(self, "Signing in progress",
+                                    "Please wait until the document has been signed and saved.")
+            e.ignore()
+            return
+        QSettings().sync()
+        super().closeEvent(e)
+
+    def show_about(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"About {APP_NAME}")
+        box.setIconPixmap(icons.logo(64))
+        box.setText(f"<h3 style='margin-bottom:2px'>{APP_NAME}</h3>Version {APP_VERSION}")
+        box.setInformativeText(f"View PDFs and sign them with USB token or {certstore.STORE_NAME} certificates."
+                               f"<br><br>Developed by <b>{APP_AUTHOR}</b>")
+        box.exec()
+
+
+class SignerApp(QApplication):
+    """Receives files opened from Finder/Explorer (double-click, Open With, drag onto the Dock icon)."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self.window = None
+        self.queued = []
+
+    def event(self, e):
+        if e.type() == QEvent.FileOpen:
+            path = e.file()
+            if self.window:
+                self.window.open_pdf(path)
+            else:
+                self.queued.append(path)
+            return True
+        return super().event(e)
+
+
+def list_tokens_cli():
+    """`PDF Signer --list-tokens`: print what the app can see, for troubleshooting."""
+    print("Readers:", ", ".join(tokens.connected_readers()) or "none")
+    print("Drivers:")
+    for p in tokens.candidate_libs():
+        print("  ", p)
+    ids, warnings = tokens.list_identities()
+    ids += certstore.list_identities()
+    print("Certificates:")
+    for i in ids:
+        print("  ", i.label)
+    for w in warnings:
+        print("Warning:", w)
+
+
+def main():
+    if "--list-tokens" in sys.argv:
+        return list_tokens_cli()
+    app = SignerApp(sys.argv)
+    app.setOrganizationName("Suhail Sheikh")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+    app.setStyle("Fusion")
+    w = MainWindow()
+    app.window = w
+    w.show()
+    args = [a for a in sys.argv[1:] if os.path.isfile(a)]
+    for p in (app.queued or args)[:1]:
+        w.open_pdf(p)
+    code = app.exec()
+    # Some token drivers (e.g. HyperPKI, CryptoID) keep background threads that make a normal
+    # interpreter shutdown wait several seconds. Everything is saved by now, so leave at once.
+    QSettings().sync()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+if __name__ == "__main__":
+    main()

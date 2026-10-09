@@ -1,0 +1,116 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pillow
+
+      - name: Test signing engine
+        run: python tests/test_sign.py
+
+      - name: Test Windows certificate store signing (CNG + CryptoAPI keys)
+        shell: pwsh
+        run: |
+          # Document Signing + Email Protection usages (the default Client/Server Auth certs are ignored by the app)
+          $common = @{ CertStoreLocation = "Cert:\CurrentUser\My"; KeyUsage = @("DigitalSignature", "NonRepudiation");
+                       NotAfter = (Get-Date).AddDays(2); KeyAlgorithm = "RSA"; KeyLength = 2048;
+                       TextExtension = @("2.5.29.37={text}1.3.6.1.4.1.311.10.3.12,1.3.6.1.5.5.7.3.4") }
+          New-SelfSignedCertificate @common -Subject "CN=PDF Signer CI CNG" | Out-Null
+          New-SelfSignedCertificate @common -Subject "CN=PDF Signer CI CAPI" -KeySpec Signature `
+            -Provider "Microsoft Enhanced RSA and AES Cryptographic Provider" | Out-Null
+          python tests/test_windows_store.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: GUI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/smoke_gui.py
+
+      - name: Build app
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python packaging/make_icon.py
+          pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/PDFSigner-win.spec
+
+      - name: Check the built app's token helper
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "tokens.json"
+          $p = Start-Process -FilePath "dist\PDF Signer\PDF Signer.exe" -ArgumentList @("--token-scan", "{}", "`"$out`"") -Wait -PassThru
+          Get-Content $out
+          if (-not (Test-Path $out)) { throw "token helper produced no output" }
+
+      - name: Build installer and portable zip
+        shell: pwsh
+        run: |
+          $version = python -c "import version; print(version.APP_VERSION)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "dist\PDF Signer" -DestinationPath "dist\PDF-Signer-$version-Windows-portable.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Signer-Windows
+          path: |
+            dist/PDF-Signer-Setup-*.exe
+            dist/PDF-Signer-*-Windows-portable.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build app, DMG and PKG
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt pyinstaller pillow
+          .venv/bin/python tests/test_sign.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
+          packaging/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Signer-macOS
+          path: |
+            dist/PDF-Signer-*.dmg
+            dist/PDF-Signer-*.pkg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" --title "PDF Signer ${GITHUB_REF_NAME}" --generate-notes

@@ -1,0 +1,15 @@
+.venv/
+build/
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+packaging/*.iconset/
+*.signing-tmp
+# screenshots that show real certificate holders' details stay local
+docs/screenshot-certificate-viewer.png
+docs/screenshot-signatures.png
+docs/screenshot-signature-properties.png
+docs/signature-stamp.png
+docs/screenshot-light.png
+docs/screenshot-dark.png

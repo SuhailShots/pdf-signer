@@ -1,0 +1,29 @@
+"""Small platform differences: opening files and showing them in Finder / Explorer."""
+import os
+import subprocess
+import sys
+
+FILE_MANAGER = "Finder" if sys.platform == "darwin" else "Explorer" if sys.platform == "win32" else "Files"
+
+
+def reveal(path):
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-R", path])
+    elif sys.platform == "win32":
+        subprocess.run(["explorer", "/select,", os.path.normpath(path)])
+    else:
+        subprocess.run(["xdg-open", os.path.dirname(path)])
+
+
+def open_file(path):
+    if sys.platform == "darwin":
+        subprocess.run(["open", path])
+    elif sys.platform == "win32":
+        os.startfile(path)
+    else:
+        subprocess.run(["xdg-open", path])
+
+
+def no_window_flags():
+    """creationflags that stop a console window flashing up for helper processes on Windows."""
+    return 0x08000000 if sys.platform == "win32" else 0      # CREATE_NO_WINDOW
