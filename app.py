@@ -3,8 +3,16 @@ import os
 import sys
 
 if __name__ == "__main__" and "--token-scan" in sys.argv:    # helper process: list tokens and exit
-    import tokens
-    tokens.scan_cli(sys.argv)
+    try:
+        import tokens
+        tokens.scan_cli(sys.argv)
+    except BaseException:                                    # report it: a windowed app has no console
+        import json
+        import traceback
+        _i = sys.argv.index("--token-scan")
+        if len(sys.argv) > _i + 2:
+            with open(sys.argv[_i + 2], "w", encoding="utf-8") as _f:
+                json.dump({"identities": [], "warnings": [], "error": traceback.format_exc()}, _f)
     os._exit(0)                                              # skip slow driver shutdown
 
 import bisect

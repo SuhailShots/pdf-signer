@@ -376,6 +376,8 @@ def list_identities_isolated(extra_libs=(), timeout=60):
                        timeout=timeout, creationflags=0x08000000 if WINDOWS else 0)   # CREATE_NO_WINDOW
         with open(out_path, encoding="utf-8") as f:
             data = json.load(f)
+        if data.get("error"):
+            raise RuntimeError(data["error"])
     except subprocess.TimeoutExpired:
         return [], ["A token driver stopped responding. Unplug the token and plug it in again."]
     except Exception:

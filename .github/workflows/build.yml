@@ -57,9 +57,14 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP "tokens.json"
+          python app.py --token-scan "{}" "$out"                     # same helper from source, for comparison
+          Write-Host "from source:"; Get-Content $out; Remove-Item $out
           $p = Start-Process -FilePath "dist\PDF Signer\PDF Signer.exe" -ArgumentList @("--token-scan", "{}", "`"$out`"") -Wait -PassThru
-          Get-Content $out
+          Write-Host "built app exit code: $($p.ExitCode)"
           if (-not (Test-Path $out)) { throw "token helper produced no output" }
+          $json = Get-Content $out -Raw
+          Write-Host "built app:"; Write-Host $json
+          if ((ConvertFrom-Json $json).error) { throw "token helper failed" }
 
       - name: Build installer and portable zip
         shell: pwsh
