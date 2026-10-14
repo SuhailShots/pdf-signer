@@ -41,10 +41,12 @@ jobs:
           python tests/test_windows_store.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: GUI smoke test
+      - name: GUI smoke test and printing
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python tests/smoke_gui.py
+        run: |
+          python tests/smoke_gui.py
+          python tests/test_print.py
 
       - name: Build app
         env:
@@ -98,6 +100,7 @@ jobs:
           .venv/bin/pip install -r requirements.txt pyinstaller pillow
           .venv/bin/python tests/test_sign.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_print.py
           packaging/build.sh
 
       - uses: actions/upload-artifact@v4

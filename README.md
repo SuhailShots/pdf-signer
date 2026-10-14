@@ -27,6 +27,14 @@ and on another Mac right-click the app → **Open** the first time.
 4. Optionally fill in reason/location, and tick **Lock document after signing** if you are the last signer.
 5. **Sign document** → choose where to save → enter the token PIN.
 
+## Printing
+**File → Print…** (⌘P / Ctrl+P) or the **Print** button: choose the printer, copies and collation, pages
+(all, current, or ranges like `1-3, 5`, optionally reversed), paper size, orientation (auto portrait/landscape per
+page), two-sided printing where the printer supports it, page sizing (fit, actual size, shrink oversized,
+custom %) and grayscale, with a live preview of every sheet. **Page Setup…** sets paper and margins,
+**Printer options…** opens the system dialog for driver-specific settings, and **Save as PDF…** works without
+a printer. Signature stamps print exactly as shown.
+
 ## Checking signatures
 Every signature in an opened PDF gets a badge (✓ valid, ? unknown, ✕ invalid). Click it, or use the
 **Signatures** tab, for the validity summary, signer details, the signed version and the certificate chain.
@@ -75,6 +83,7 @@ packages both platforms on every push, and publishes a release when a `v*` tag i
 | `render.py` | Background page rendering |
 | `signing.py`, `stamp.py` | Signing with pyHanko; signature appearance |
 | `verify.py`, `sigui.py` | Signature validation; properties and certificate viewer |
+| `printing.py`, `printui.py` | Printing engine; Print dialog with preview |
 | `tokens.py` | USB tokens through PKCS#11 drivers |
 | `certstore.py` → `keychain.py` / `wincert.py` | macOS Keychain / Windows certificate store |
 | `theme.py`, `icons.py` | Light/dark theme, icons and app artwork |

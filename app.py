@@ -22,16 +22,19 @@ from datetime import datetime
 import pymupdf
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QTransform, QAction, QActionGroup, QBrush, QColor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtPrintSupport import QPageSetupDialog, QPrinter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsRectItem,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 import icons
 import certstore
 import osutil
 from render import PageItem, PageRenderer
+import printing
+import printui
 import sigui
 import signing
 import stamp
@@ -467,6 +470,8 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.doc_title)
         lay.addStretch(1)
         lay.addWidget(self._button("Open", "open", slot=self.open_dialog))
+        self.header_print = self._button("Print", "print", slot=self.print_dialog)
+        lay.addWidget(self.header_print)
         self.header_sign = self._button("Sign document", "pen", primary=True, slot=self.sign)
         lay.addWidget(self.header_sign)
         lay.addWidget(self._tool("info", "About PDF Signer", self.show_about))
@@ -792,6 +797,10 @@ class MainWindow(QMainWindow):
         f = mb.addMenu("File")
         add(f, "Open…", self.open_dialog, QKeySequence.Open)
         self.recent_menu = f.addMenu("Open Recent")
+        f.addSeparator()
+        f.addSeparator()
+        self.act_page_setup = add(f, "Page Setup…", self.page_setup, "Ctrl+Shift+P")
+        self.act_print = add(f, "Print…", self.print_dialog, QKeySequence.Print)
         f.addSeparator()
         self.act_close = add(f, "Close Document", self.close_document, QKeySequence.Close)
         self.act_reveal = add(f, f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "Ctrl+Shift+R")
@@ -1620,6 +1629,9 @@ class MainWindow(QMainWindow):
             w.setEnabled(has_doc)
         self.btn_delete.setEnabled(has_doc and bool(self.view.scene().selectedItems()))
         self.act_close.setEnabled(has_doc)
+        self.act_print.setEnabled(has_doc)
+        self.act_page_setup.setEnabled(has_doc)
+        self.header_print.setEnabled(has_doc)
         self.act_reveal.setEnabled(has_doc)
         ready = has_doc and n_fields > 0 and ident is not None and not self._signing and not locked
         self.lock_box.setEnabled(not locked)
@@ -1740,6 +1752,46 @@ class MainWindow(QMainWindow):
         self._sign_done()
         QMessageBox.critical(self, "Signing failed", msg)
 
+    # ---------- printing ----------
+    def _printer(self):
+        if not hasattr(self, "_qprinter"):
+            self._qprinter = QPrinter(QPrinter.HighResolution)     # keeps page setup for the session
+        return self._qprinter
+
+    def page_setup(self):
+        QPageSetupDialog(self._printer(), self).exec()
+
+    def print_dialog(self):
+        if not self.doc:
+            return
+        dlg = printui.PrintDialog(self, self.doc, self.current_page, self._printer(), os.path.basename(self.path))
+        if dlg.exec() != QDialog.Accepted or not dlg.options:
+            return
+        opts = dlg.options
+        progress = QProgressDialog("Preparing pages…", "Cancel", 0, len(opts.pages), self)
+        progress.setWindowTitle("Printing")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(300)
+
+        def step(i, n):
+            progress.setValue(i)
+            progress.setLabelText(f"Sending page {i + 1} of {n} to the printer…")
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        QApplication.setOverrideCursor(Qt.BusyCursor)
+        try:
+            done = printing.print_document(self.doc, self._printer(), opts, step)
+        except Exception as ex:
+            QApplication.restoreOverrideCursor()
+            progress.close()
+            return QMessageBox.critical(self, "Printing failed", str(ex))
+        QApplication.restoreOverrideCursor()
+        progress.setValue(len(opts.pages))
+        where = f"Saved to {os.path.basename(dlg.pdf_path)}" if dlg.pdf_path else \
+            f"Sent to {self._printer().printerName().replace('_', ' ')}"
+        self.statusBar().showMessage(f"{where} — {done} page{'s' if done != 1 else ''}.", 6000)
+
     def closeEvent(self, e):
         if self._signing:
             QMessageBox.information(self, "Signing in progress",
@@ -1793,9 +1845,23 @@ def list_tokens_cli():
         print("Warning:", w)
 
 
+def list_printers_cli():
+    """`PDF Signer --list-printers`: the printers and paper sizes the app can use."""
+    QApplication(["x", "-platform", "offscreen"])
+    from PySide6.QtPrintSupport import QPrinterInfo
+    default = QPrinterInfo.defaultPrinterName()
+    for p in QPrinterInfo.availablePrinters():
+        sizes = ", ".join(s.name() for s in p.supportedPageSizes()[:8])
+        print(f"{'*' if p.printerName() == default else ' '} {p.printerName()}  [{sizes}…]")
+    if not QPrinterInfo.availablePrinters():
+        print("No printers installed (Save as PDF is still available).")
+
+
 def main():
     if "--list-tokens" in sys.argv:
         return list_tokens_cli()
+    if "--list-printers" in sys.argv:
+        return list_printers_cli()
     app = SignerApp(sys.argv)
     app.setOrganizationName("Suhail Sheikh")
     app.setApplicationName(APP_NAME)

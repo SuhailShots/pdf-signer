@@ -63,8 +63,17 @@ def palette(t):
     return p
 
 
+def _check_file():
+    path = os.path.join(_tmp, "check_white.svg")
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(icons.svg("check", "#FFFFFF", 3))
+    return path
+
+
 def stylesheet(t):
     chev = _chevron_file(t["muted"])
+    check = _check_file()
     return f"""
 * {{ font-size: 13px; }}
 QMainWindow, #Central, #Canvas {{ background: {t['canvas']}; }}
@@ -96,6 +105,18 @@ QPushButton#Link {{ border: none; background: transparent; color: {t['accent']};
                     font-weight: 500; border-radius: 0; text-align: left; }}
 QPushButton#Link:hover {{ color: {t['accent_hover']}; text-decoration: underline; }}
 
+QRadioButton, QCheckBox {{ spacing: 8px; }}
+QRadioButton::indicator, QCheckBox::indicator {{ width: 16px; height: 16px; border: 1.5px solid {t['border_strong']};
+                                                 background: {t['input']}; }}
+QRadioButton::indicator {{ border-radius: 9px; }}
+QCheckBox::indicator {{ border-radius: 4px; }}
+QRadioButton::indicator:hover, QCheckBox::indicator:hover {{ border-color: {t['accent']}; }}
+QRadioButton::indicator:checked {{ border: 5px solid {t['accent']}; background: #FFFFFF; width: 8px; height: 8px; }}
+QCheckBox::indicator:checked {{ background: {t['accent']}; border-color: {t['accent']}; image: url("{check}"); }}
+QRadioButton::indicator:disabled, QCheckBox::indicator:disabled {{ background: {t['hover']}; border-color: {t['border']}; }}
+QSpinBox, QDoubleSpinBox {{ background: {t['input']}; border: 1px solid {t['border_strong']}; border-radius: 7px;
+                             padding: 4px 6px; }}
+QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {t['accent']}; }}
 QLineEdit, QComboBox {{ background: {t['input']}; border: 1px solid {t['border_strong']}; border-radius: 7px;
                         padding: 6px 9px; selection-background-color: {t['accent']}; }}
 QLineEdit:focus, QComboBox:focus {{ border: 1px solid {t['accent']}; }}
