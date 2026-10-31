@@ -3,15 +3,16 @@ import os
 import tempfile
 
 import pymupdf
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTreeWidget,
+    QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressDialog, QPushButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import docops
 import editdialogs as dlg
+import ocr
 import icons
 import osutil
 import theme
@@ -376,6 +377,107 @@ class DocActionsMixin:
         if ans == QMessageBox.Yes:
             self.edit("Apply redactions", lambda d: docops.apply_redactions(d), structural=True, garbage=4)
 
+    # ───────────────────────────── OCR ─────────────────────────────
+    def ocr_engines(self):
+        if not hasattr(self, "_ocr_engines"):
+            self._ocr_engines = ocr.engines()
+        return self._ocr_engines
+
+    def check_scanned(self):
+        """Offer OCR when the first pages are pictures with no selectable text."""
+        if not self.doc or not self.ocr_engines():
+            return False
+        try:
+            sample = [self.doc[i] for i in range(min(3, len(self.doc)))]
+            scanned = [p for p in sample if ocr.looks_scanned(p)]
+        except Exception:
+            return False
+        if scanned and len(scanned) >= max(1, len(sample) // 2 + len(sample) % 2):
+            self.show_banner("info", "<b>This document looks like a scan.</b> Its text can't be selected or searched "
+                                     "yet.", "Recognize text", self.ocr_action, "search")
+            return True
+        return False
+
+    def ocr_action(self):
+        engines = self.ocr_engines()
+        if not self.doc:
+            return
+        if not engines:
+            return QMessageBox.information(
+                self, "Recognize text",
+                "No text recognition engine was found.\n\nmacOS and Windows include one. On other systems, "
+                "install Tesseract.")
+        engine = engines[0]
+        langs = ocr.languages(engine)
+        s = QSettings()
+        v = dlg.ocr_dialog(self, self.current_page, len(self.doc), ocr.ENGINE_LABEL[engine], langs,
+                           s.value("ocr/language", ocr.AUTO))
+        if not v:
+            return
+        s.setValue("ocr/language", v["language"])
+        pages = v["pages"]
+        if v["skip_text"]:
+            pages = [i for i in pages if not ocr.page_has_text(self.doc[i])]
+            if not pages:
+                return QMessageBox.information(self, "Recognize text",
+                                               "Those pages already have selectable text.")
+        path, password = self.work.path, self.work.password
+        progress = QProgressDialog("Getting the text recognition engine ready…", "Cancel", 0, len(pages), self)
+        progress.setWindowTitle("Recognizing text")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+        cancel = {"flag": False}
+        progress.canceled.connect(lambda: cancel.__setitem__("flag", True))
+        results = {}
+
+        def work():
+            try:
+                doc = pymupdf.open(path)
+                if doc.needs_pass:
+                    doc.authenticate(password or "")
+                for n, i in enumerate(pages):
+                    if cancel["flag"]:
+                        break
+                    self._bridge.ocr_progress.emit(n, len(pages))
+                    results[i] = ocr.recognize_page(doc[i], engine, v["language"], v["dpi"])
+                doc.close()
+                self._bridge.ocr_done.emit(results, "")
+            except Exception as ex:
+                self._bridge.ocr_done.emit({}, str(ex) or ex.__class__.__name__)
+
+        def on_progress(n, total):
+            progress.setLabelText(f"Reading page {pages[n] + 1} ({n + 1} of {total})…")
+            progress.setValue(n)
+
+        def on_done(res, err):
+            self._bridge.ocr_progress.disconnect(on_progress)
+            self._bridge.ocr_done.disconnect(on_done)
+            progress.close()
+            if err:
+                return QMessageBox.critical(self, "Recognize text", err)
+            if not res:
+                return
+            added = {}
+
+            def fn(d):
+                for i, (words, dpi) in res.items():
+                    added[i] = docops.add_ocr_text(d[i], words, dpi)
+
+            if self.edit("Recognize text", fn, pages=list(res)):
+                total = sum(added.values())
+                self.banner.hide()
+                if total:
+                    self.statusBar().showMessage(f"Recognized {total} words on {len(res)} page(s). "
+                                                 "You can now search, select and copy the text.", 8000)
+                else:
+                    QMessageBox.information(self, "Recognize text", "No text was found on those pages.")
+
+        self._bridge.ocr_progress.connect(on_progress)
+        self._bridge.ocr_done.connect(on_done)
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
     # ───────────────────────────── panels ─────────────────────────────
     def build_comments_panel(self):
         w = QWidget()
@@ -595,6 +697,7 @@ class DocActionsMixin:
         add(e, "Find Next", lambda: self.find_step(1), QKeySequence.FindNext, doc=True)
         add(e, "Find Previous", lambda: self.find_step(-1), QKeySequence.FindPrevious, doc=True)
         e.addSeparator()
+        add(e, "Recognize Text (OCR)…", self.ocr_action, doc=True)
         add(e, "Edit Selected Text…", self.replace_selection, doc=True)
         add(e, "Add Comment to Selection…", self.comment_on_selection, doc=True)
         add(e, "Delete Comment", self.delete_selected, doc=True)

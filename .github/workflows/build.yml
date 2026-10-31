@@ -52,6 +52,9 @@ jobs:
           python tests/test_workdoc.py
           python tests/test_editor_gui.py
           python tests/test_edit_then_sign.py
+          python tests/test_appearance.py
+          python tests/test_gestures.py
+          python tests/test_ocr.py
 
       - name: Build app
         env:
@@ -115,6 +118,9 @@ jobs:
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_workdoc.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_editor_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_edit_then_sign.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_appearance.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_gestures.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_ocr.py
           packaging/build.sh
 
       - name: Attach to the GitHub release

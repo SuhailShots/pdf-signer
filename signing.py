@@ -28,7 +28,7 @@ def _lock_spec(name, page=0, box=None):
                                doc_mdp_update_value=MDPPerm.NO_CHANGES)
 
 
-def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", contact="", lock=False):
+def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", contact="", lock=False, appearance=None):
     """Sign every placement in order. With lock=True the last signature locks the document."""
     if not placements:
         raise ValueError("No signature placements selected.")
@@ -65,8 +65,8 @@ def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", con
             reason=reason or None, location=location or None,
             contact_info=contact or None,
         )
-        style, tmp = stamp.style_for(
-            p.box, stamp.signer_name(signer.signing_cert), reason=reason, location=location)
+        style, tmp = stamp.style_for(p.box, signer.signing_cert, reason=reason, location=location,
+                                     contact=contact, profile=appearance)
         try:
             pdf_signer = signers.PdfSigner(meta, signer=signer, stamp_style=style, new_field_spec=new_field)
             current = pdf_signer.sign_pdf(w, in_place=False)

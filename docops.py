@@ -328,6 +328,51 @@ def add_image(page, displayed_rect, image_path):
                       rotate=page.rotation)
 
 
+# ───────────────────────────── OCR text layer ─────────────────────────────
+
+def add_ocr_text(page, words, dpi):
+    """Add recognised words as an invisible text layer, so a scanned page becomes searchable and its text can
+    be selected and copied. `words`: [(text, x0, y0, x1, y1)] in pixels of the page image at `dpi`, as the page is
+    displayed. The picture is left exactly as it is. Returns the number of words added."""
+    k = 72.0 / dpi
+    uni = unicode_font()
+    uni_font = pymupdf.Font(fontfile=uni) if uni else None
+    helv = pymupdf.Font("helv")
+    items = []
+    for text, x0, y0, x1, y1 in words:
+        text = text.strip()
+        if text and x1 > x0 and y1 > y0:
+            items.append((text, pymupdf.Rect(x0 * k, y0 * k, x1 * k, y1 * k)))     # displayed points
+    n = 0
+    for idx, (text, box) in enumerate(items):
+        latin = is_latin1(text)
+        font = helv if latin else uni_font
+        if font is None:
+            continue
+        size = max(box.height * 0.85, 3.0)
+        word_w = font.text_length(text, size) or 1.0
+        origin = pymupdf.Point(box.x0, box.y1 - box.height * 0.2) * page.derotation_matrix      # page space
+        args = {"fontname": "helv"} if latin else {"fontname": "uni", "fontfile": uni}
+        # A space glyph after the word separates it from the next one for search and copy. The run is stretched so
+        # the word plus its space reach exactly to the start of the next word on the same line: then no gap is
+        # left for a reader to turn into a second space.
+        nxt = items[idx + 1][1] if idx + 1 < len(items) else None
+        same_line = nxt is not None and abs(nxt.y1 - box.y1) < box.height * 0.6 and nxt.x0 >= box.x1 - 1
+        if same_line:                           # a word followed by another on the line: word + space, to the next word
+            run, target = text + " ", nxt.x0 - box.x0
+        else:                                   # last word on its line: no space, the line break separates it
+            run, target = text, box.width
+        full_w = font.text_length(run, size) or 1.0
+        if page.rotation == 0:
+            sx = min(max(target / full_w, 0.2), 5.0)
+            page.insert_text(origin, run, fontsize=size, render_mode=3, morph=(origin, pymupdf.Matrix(sx, 1)), **args)
+        else:
+            page.insert_text(origin, run, fontsize=min(size, size * target / full_w), render_mode=3,
+                             rotate=page.rotation, **args)
+        n += 1
+    return n
+
+
 # ───────────────────────────── annotations ─────────────────────────────
 
 MARKUP = {"highlight": "add_highlight_annot", "underline": "add_underline_annot",

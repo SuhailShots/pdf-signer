@@ -78,6 +78,8 @@ def wait_for(cond, timeout=8):
 def vp(page, x, y):
     """Viewport pixel of a point (points) on a displayed page."""
     w.go_to_page(page)
+    pump(8, 30)                  # let any pending re-layout finish, then scroll again to be exact
+    w.go_to_page(page)
     pump(2)
     item = w.page_items[page]
     sp = item.mapToScene(QPointF(x * w.zoom_built, y * w.zoom_built))
