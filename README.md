@@ -27,6 +27,35 @@ and on another Mac right-click the app → **Open** the first time.
 4. Optionally fill in reason/location, and tick **Lock document after signing** if you are the last signer.
 5. **Sign document** → choose where to save → enter the token PIN.
 
+## Reading, selecting and copying text
+Drag over text to select it (word or character precise), double-click for a word, triple-click for a line, **⌘A**
+for everything, **⌘C** to copy. Right-click the selection for highlight, underline, strikethrough, comment, edit text
+or redact. **⌘F** finds text in the whole document with every match marked. Links, bookmarks and form fields work
+as in other readers. The **Snapshot** tool copies an area as a picture.
+
+## Comments and editing
+- **Mark up:** highlight, underline, strikethrough, squiggly, sticky notes, text boxes, freehand drawing, rectangle,
+  ellipse, line, arrow, stamps, images, links. Colour, width and opacity are in the toolbar. The **Comments** tab
+  lists everything; double-click to edit, Delete to remove.
+- **Edit text:** select text → *Edit Selected Text…* replaces it (the old text is removed from the file).
+- **Redact:** mark areas or search for text, then *Edit → Apply Redactions* removes the content for good.
+- **Forms:** click a field to fill it in; *Comment → Add a form field* creates text boxes, check boxes and drop-downs;
+  *Flatten Form Fields* locks the answers in.
+- **Undo/redo** for every change. Nothing touches the original until you **Save**; unsaved changes are never lost
+  silently.
+
+## Organize pages and documents
+Rotate, delete, insert blank pages or pages from another file, extract, duplicate, move, reverse and crop pages
+(right-click a thumbnail). Add headers, footers, page numbers, text or image watermarks and bookmarks.
+**File** → combine files (PDF and images), create a PDF from images, split by page count, ranges or bookmarks,
+export pages as images, text or HTML, extract embedded pictures, protect with a password (AES-256) or remove one,
+reduce file size, remove hidden information, edit document properties.
+
+Editing a signed document: comments and form fills are appended, so earlier signatures keep their seal. Changes
+that rewrite the file (deleting or moving pages, redaction) ask first, because they invalidate earlier signatures.
+
+Not included: OCR of scanned pages (needs Tesseract), Word/Excel/PowerPoint export, reflowing paragraph editing.
+
 ## Printing
 **File → Print…** (⌘P / Ctrl+P) or the **Print** button: choose the printer, copies and collation, pages
 (all, current, or ranges like `1-3, 5`, optionally reversed), paper size, orientation (auto portrait/landscape per
@@ -84,6 +113,8 @@ packages both platforms on every push, and publishes a release when a `v*` tag i
 | `signing.py`, `stamp.py` | Signing with pyHanko; signature appearance |
 | `verify.py`, `sigui.py` | Signature validation; properties and certificate viewer |
 | `printing.py`, `printui.py` | Printing engine; Print dialog with preview |
+| `editor.py`, `docactions.py`, `editdialogs.py` | Tools, text selection, find, comments; page/file actions; dialogs |
+| `docops.py`, `workdoc.py`, `textsel.py` | PDF operations; working copy with undo and incremental saves; selection model |
 | `tokens.py` | USB tokens through PKCS#11 drivers |
 | `certstore.py` → `keychain.py` / `wincert.py` | macOS Keychain / Windows certificate store |
 | `theme.py`, `icons.py` | Light/dark theme, icons and app artwork |

@@ -40,6 +40,49 @@ PATHS = {
     "download": '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
     "list": '<path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/>',
     "clock": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    # --- editing tools ---
+    "hand": '<path d="M8.5 12.5V6a1.5 1.5 0 0 1 3 0v5M11.5 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14.5 6.5a1.5 1.5 0 0 1 3 0V13'
+            'M17.5 9.5a1.5 1.5 0 0 1 3 0V15a6.5 6.5 0 0 1-6.5 6.5h-.8a6 6 0 0 1-4.9-2.5L4.2 14.6c-.7-1 .5-2.4 1.7-1.7l2.6 1.8"/>',
+    "highlight": '<path d="M9 15l6.5-6.5 3 3L12 18H9z"/><path d="M13.5 10.5l3 3M4 21h8"/>',
+    "underline": '<path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14"/>',
+    "strikethrough": '<path d="M5 12h14M16.5 7.3C16 5.8 14.3 5 12 5 9.5 5 7.8 6.2 7.8 8c0 1.2.8 2 2 2.6M16.2 15c.4 2.2-1.6 4-4.2 4-2.4 0-4-1-4.6-2.8"/>',
+    "squiggly": '<path d="M6 4.5h12M12 4.5v9M3 19l2-2 2 2 2-2 2 2 2-2 2 2 2-2 2 2"/>',
+    "note": '<path d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M15 20v-4a1 1 0 0 1 1-1h4"/>',
+    "textbox": '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8.5 9.5h7M12 9.5v6"/>',
+    "draw": '<path d="M3 16c2.5-6.5 4.5-6.5 6 0s3.5 6.5 6-1 4-6 6-3"/>',
+    "rect": '<rect x="4" y="6" width="16" height="12" rx="1.5"/>',
+    "ellipse": '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
+    "line": '<path d="M5 19L19 5"/>',
+    "arrow": '<path d="M5 19L19 5M10 5h9v9"/>',
+    "shapes": '<rect x="3.5" y="10" width="9" height="9" rx="1"/><circle cx="16.5" cy="8.5" r="4.5"/>',
+    "stamp": '<path d="M9 14V9.5a3 3 0 1 1 6 0V14l3 2.5V18H6v-1.5z"/><path d="M5 21h14"/>',
+    "redact": '<rect x="3" y="8" width="18" height="8" rx="1.2" fill="FILL"/>',
+    "image": '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 3.5 3L16 12l4 4"/>',
+    "link": '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    "snapshot": '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="12" r="2.5"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
+    "undo": '<path d="M8.5 6L4 10.5 8.5 15"/><path d="M4.5 10.5H14a5 5 0 0 1 0 10h-3"/>',
+    "redo": '<path d="M15.5 6L20 10.5 15.5 15"/><path d="M19.5 10.5H10a5 5 0 0 0 0 10h3"/>',
+    "rotate_left": '<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4v4.5H9"/>',
+    "rotate_right": '<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M19.5 4v4.5H15"/>',
+    "bookmark": '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/>',
+    "comment": '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
+    "copy": '<rect x="8.5" y="8.5" width="11" height="12" rx="1.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v9A1.5 1.5 0 0 0 6 16.5h2.5"/>',
+    "save": '<path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+    "merge": '<rect x="3" y="6" width="8.5" height="12" rx="1"/><rect x="12.5" y="6" width="8.5" height="12" rx="1"/><path d="M12 12h.01"/>',
+    "split": '<path d="M12 4v16M4 8h5M4 16h5M15 8h5M15 16h5"/>',
+    "organize": '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+    "compress": '<path d="M12 4v6M9 7l3 3 3-3M12 20v-6M9 17l3-3 3 3M4 12h16"/>',
+    "watermark": '<path d="M12 3.5s6 6 6 10.5a6 6 0 0 1-12 0C6 9.5 12 3.5 12 3.5z"/>',
+    "headerfooter": '<rect x="4.5" y="3.5" width="15" height="17" rx="1.5"/><path d="M4.5 8h15M4.5 16h15"/>',
+    "pagenum": '<path d="M9 4L7 20M17 4l-2 16M4.5 9h15M3.5 15h15"/>',
+    "crop": '<path d="M7 3v14h14M3 7h14v14"/>',
+    "fullscreen": '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    "insert": '<path d="M12 5v14M5 12h14"/><rect x="3.5" y="3.5" width="17" height="17" rx="2"/>',
+    "form": '<rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M7.5 9h9M7.5 12.5h5"/><rect x="7.5" y="15" width="4" height="2" rx=".5"/>',
+    "eye": '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    "texttool": '<path d="M9 4h6M12 4v16M9 20h6"/>',
+    "chev_up": '<path d="M6 14.5l6-6 6 6"/>',
 }
 
 # Brand artwork on a 100×100 grid. The squircle mask is applied when rendering (see app_image).
@@ -89,7 +132,8 @@ LOGO_OUTLINE = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="15 15 70 70"
 
 def svg(name, color, stroke=1.7):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
-            f'stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{PATHS[name]}</svg>')
+            f'stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">'
+            f'{PATHS[name].replace("FILL", color)}</svg>')
 
 
 def render(svg_text, size, dpr=2.0):

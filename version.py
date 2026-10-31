@@ -1,5 +1,5 @@
 """Single source of the app's name, version and author (used by the app, build scripts and installers)."""
 APP_NAME = "PDF Signer"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 APP_AUTHOR = "Suhail Sheikh"
 BUNDLE_ID = "com.suhailsheikh.pdfsigner"

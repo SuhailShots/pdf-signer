@@ -11,7 +11,7 @@ from PySide6.QtCore import QRectF, QTimer  # noqa: E402
 import app  # noqa: E402
 
 errors = []
-sys.excepthook = lambda *exc: errors.append(exc)
+sys.excepthook = lambda *exc: (errors.append(exc), sys.__excepthook__(*exc))
 pdf = os.path.join(tempfile.mkdtemp(), "smoke.pdf")
 d = pymupdf.open()
 for _ in range(3):
@@ -28,8 +28,13 @@ QTimer.singleShot(1500, lambda: w.add_placement(w.page_items[1], QRectF(50, 50, 
 QTimer.singleShot(1800, lambda: w.set_zoom(w.zoom * 1.5))
 
 
+result = {}
+
+
 def finish():
-    print("pages:", len(w.page_items), "| placements:", w._pdf_placements(), "| certificates:", len(w.identities))
+    result["pages"] = len(w.page_items)
+    result["placements"] = len(w._pdf_placements())
+    print("pages:", result["pages"], "| placements:", result["placements"], "| certificates:", len(w.identities))
     a.quit()
 
 
@@ -40,5 +45,5 @@ if errors:
     for e in errors:
         traceback.print_exception(*e)
     sys.exit(1)
-assert len(w.page_items) == 3 and len(w._pdf_placements()) == 1
+assert result == {"pages": 3, "placements": 1}, result
 print("GUI smoke test passed")

@@ -47,6 +47,11 @@ jobs:
         run: |
           python tests/smoke_gui.py
           python tests/test_print.py
+          python tests/test_docops.py
+          python tests/test_textsel.py
+          python tests/test_workdoc.py
+          python tests/test_editor_gui.py
+          python tests/test_edit_then_sign.py
 
       - name: Build app
         env:
@@ -101,6 +106,11 @@ jobs:
           .venv/bin/python tests/test_sign.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_print.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_docops.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_textsel.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_workdoc.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_editor_gui.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_edit_then_sign.py
           packaging/build.sh
 
       - uses: actions/upload-artifact@v4

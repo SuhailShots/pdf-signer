@@ -62,7 +62,10 @@ class PageRenderer(QObject):
                 img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
             except Exception:
                 continue
-            self.rendered.emit(gen, kind, index, img)
+            try:
+                self.rendered.emit(gen, kind, index, img)
+            except RuntimeError:
+                return                       # the window is gone (shutting down)
             time.sleep(0.004)    # let the window thread take the GIL between pages
 
 

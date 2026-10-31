@@ -92,6 +92,11 @@ QToolButton {{ background: transparent; border: none; border-radius: 7px; paddin
 QToolButton:hover {{ background: {t['hover']}; }}
 QToolButton:checked {{ background: {t['accent_soft']}; }}
 QToolButton#TextTool {{ padding: 5px 10px; font-weight: 500; }}
+QToolButton#SegIcon {{ border-radius: 8px; padding: 6px 0; border: 1px solid transparent; }}
+QToolButton#SegIcon:checked {{ background: {t['surface']}; border: 1px solid {t['border']}; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
+#FindBar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
+QCheckBox {{ spacing: 6px; }}
 
 QPushButton {{ background: {t['surface']}; border: 1px solid {t['border_strong']}; border-radius: 15px;
                padding: 5px 16px; min-height: 20px; font-weight: 600; }}
