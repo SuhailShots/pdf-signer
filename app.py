@@ -184,8 +184,10 @@ class PdfView(QGraphicsView):
             # Two-finger pinch on touch screens. Not on macOS: there Qt's pinch recogniser would swallow the
             # trackpad's own pinch and smart-zoom events, which are handled directly in viewportEvent.
             self.viewport().grabGesture(Qt.PinchGesture)
-        self.viewport().setAttribute(Qt.WA_AcceptTouchEvents, True)
-        QScroller.grabGesture(self.viewport(), QScroller.TouchGesture)   # one-finger drag scrolls on touch screens
+            self.viewport().setAttribute(Qt.WA_AcceptTouchEvents, True)
+            # One-finger drag scrolls on touch screens. Not on macOS: there Qt's gesture recogniser holds back the
+            # first trackpad scroll while it decides what the gesture is, which showed up as a jerk.
+            QScroller.grabGesture(self.viewport(), QScroller.TouchGesture)
         self.verticalScrollBar().valueChanged.connect(self.win.on_scroll)
 
     def page_item_at(self, pos):
@@ -1146,8 +1148,8 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         finder = (f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "reveal")
         if info.locked:
             self.show_banner("error" if not just else "success",
-                             f"{saved}<b>This document is locked.</b> {info.locked_by} locked it when signing, "
-                             "so no further changes or signatures are allowed.", *(finder if just else (None,)))
+                             f"{saved}<b>This document is locked.</b> {info.locked_by} locked it when signing. You can still "
+                             "sign it, but that will make their signature show as invalid.", *(finder if just else (None,)))
             return
         empty = info.empty_fields
         field_note = ""
@@ -1200,8 +1202,6 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
                                     self.toggle_empty_field)
 
     def toggle_empty_field(self, field):
-        if self.doc_info.locked:
-            return
         self.chosen_fields ^= {field.name}
         for it in self.view.scene().items():
             if isinstance(it, sigui.EmptyFieldOverlay) and it.field.name == field.name:
@@ -1727,7 +1727,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.act_page_setup.setEnabled(has_doc)
         self.header_print.setEnabled(has_doc)
         self.act_reveal.setEnabled(has_doc)
-        ready = has_doc and n_fields > 0 and ident is not None and not self._signing and not locked
+        ready = has_doc and n_fields > 0 and ident is not None and not self._signing
         self.lock_box.setEnabled(not locked)
         self.sign_btn.setEnabled(ready)
         self.header_sign.setEnabled(has_doc and not self._signing)
@@ -1736,7 +1736,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         elif not has_doc:
             hint = "Open a PDF to start."
         elif locked:
-            hint = f"Locked by {self.doc_info.locked_by} — it can't be signed again."
+            hint = f"Locked by {self.doc_info.locked_by} — signing will invalidate their signature."
         elif not n_fields:
             hint = "Add at least one signature field."
         elif not ident:
@@ -1766,9 +1766,18 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
             self._validated_version = info.version
             self.doc_info, self.sig_infos = info, info.signatures
         if self.doc_info.locked:
-            return QMessageBox.warning(self, "Document is locked",
-                                       f"{self.doc_info.locked_by} locked this document when signing. Adding "
-                                       "another signature would invalidate theirs.")
+            box = QMessageBox(QMessageBox.Warning, "Document is locked",
+                              f"{self.doc_info.locked_by} locked this document when signing, so no further "
+                              "signatures are allowed.", parent=self)
+            box.setInformativeText("If you sign anyway, your signature will be valid but theirs will show as invalid "
+                                   "(\u201cchanged after signing\u201d) in PDF readers. Only continue if this is "
+                                   "intended.")
+            go = box.addButton("Sign anyway", QMessageBox.DestructiveRole)
+            box.addButton(QMessageBox.Cancel)
+            box.setDefaultButton(box.button(QMessageBox.Cancel))
+            box.exec()
+            if box.clickedButton() is not go:
+                return
         ident = self.selected_identity()
         if not ident:
             return QMessageBox.information(self, "No certificate",
@@ -1822,6 +1831,9 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
                     signing.sign_pdf(src, tmp, certstore.make_signer(ident), *meta)
                 # Never save a copy that breaks someone else's signature.
                 broken = verify.damaged_by_signing(existing, tmp) if existing else []
+                # signers who locked the document are expected to be affected: the user was warned and agreed
+                lockers = {i.signer or i.field_name for i in existing or [] if i.permission == verify.MDPPerm.NO_CHANGES}
+                broken = [b for b in broken if b not in lockers]
                 if broken:
                     hint = ("Sign the empty signature field prepared in the document instead."
                             if has_unchosen else
