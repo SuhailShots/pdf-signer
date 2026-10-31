@@ -47,6 +47,12 @@ def user_font_dir():
     return d
 
 
+def bundled_font_dir():
+    """Fonts shipped with the app (SIL Open Font License): assets/fonts, also inside the packaged app."""
+    here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(here, "assets", "fonts")
+
+
 def _search_dirs():
     home = os.path.expanduser("~")
     if sys.platform == "darwin":
@@ -58,7 +64,7 @@ def _search_dirs():
     else:
         dirs = ["/usr/share/fonts", "/usr/local/share/fonts", os.path.join(home, ".fonts"),
                 os.path.join(home, ".local", "share", "fonts")]
-    return [d for d in dirs if d and os.path.isdir(d)]
+    return [d for d in [bundled_font_dir()] + dirs if d and os.path.isdir(d)]
 
 
 def _norm(stem):
@@ -75,7 +81,7 @@ def prettify(stem):
 def _scan():
     found = {}
     # user fonts first so they win over a system font with the same name
-    for root in [user_font_dir()] + _search_dirs():
+    for root in [user_font_dir()] + _search_dirs():          # the bundled fonts come first among the rest
         depth0 = root.rstrip(os.sep).count(os.sep)
         for dirpath, dirnames, filenames in os.walk(root):
             if dirpath.count(os.sep) - depth0 >= 2:
