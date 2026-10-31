@@ -34,11 +34,12 @@ def cert_info(cert, when=None, reason="", location="", contact="", display_name=
     return dict(
         name=(display_name or "").strip() or signer_name(cert), cert_name=signer_name(cert),
         issuer=cert.issuer.native.get("common_name", ""), org=subj.get("organization_name", ""),
-        when=when or datetime.now().astimezone(), reason=reason, location=location, contact=contact)
+        serial=f"{cert.serial_number:X}"[:24], when=when or datetime.now().astimezone(),
+        reason=reason, location=location, contact=contact)
 
 
 def sample_info(name="Your Name", reason="", location="", contact=""):
-    return dict(name=name, cert_name=name, issuer="Certifying Authority", org="Your Organisation",
+    return dict(name=name, cert_name=name, issuer="Certifying Authority", org="Your Organisation", serial="3A5F9C21B07D",
                 when=datetime.now().astimezone(), reason=reason, location=location, contact=contact)
 
 
@@ -62,7 +63,7 @@ def date_lines(fmt, when):
 def details(p, info, with_name=True, with_label=True, one_line_date=False):
     """The text lines of an appearance: [(text, may wrap)]. one_line_date keeps the date on a single line."""
     out = []
-    if with_label and p["label"]:
+    if with_label and p["show_label"] and p["label"]:
         out.append((p["label"], False))
     if with_name and p["show_name"]:
         out.append((info["name"], True))
@@ -70,6 +71,8 @@ def details(p, info, with_name=True, with_label=True, one_line_date=False):
         out.append((info["org"], True))
     if p["show_issuer"] and info.get("issuer"):
         out.append((f"Issued by {info['issuer']}", True))
+    if p["show_serial"] and info.get("serial"):
+        out.append((f"Serial: {info['serial']}", False))
     if p["show_date"]:
         dl = date_lines(p["date_format"], info["when"])
         out += [(" ".join(dl), False)] if one_line_date else [(t, False) for t in dl]
@@ -199,10 +202,11 @@ def _draw_watermark(page, W, H, p):
             side = min(W, H) * 0.96
             page.show_pdf_page(pymupdf.Rect((W - side) / 2, (H - side) / 2, (W + side) / 2, (H + side) / 2),
                                _logo_cache[color], 0, overlay=False)
-        elif kind == "image" and p["image"] and os.path.exists(p["image"]):
-            side = min(W, H) * 0.92
-            page.insert_image(pymupdf.Rect((W - side) / 2, (H - side) / 2, (W + side) / 2, (H + side) / 2),
-                              stream=_faded_png(p["image"]), keep_proportion=True, overlay=False)
+        elif kind == "image":
+            path = p["watermark_image"] if p["watermark_image"] and os.path.exists(p["watermark_image"]) else p["image"]
+            if path and os.path.exists(path):
+                page.insert_image(pymupdf.Rect(2, 2, W - 2, H - 2), stream=_faded_png(path, p["watermark_opacity"] / 100),
+                                  keep_proportion=True, overlay=False)
     except Exception:
         pass        # the signature is still valid without its background mark
 
@@ -221,14 +225,24 @@ def _has_image(p):
     return bool(p["image"]) and os.path.exists(p["image"])
 
 
+def _uses_picture(p):
+    """Is the signature picture drawn? The picture styles always do; other styles only when it is switched on."""
+    return _has_image(p) and (p["show_picture"] or p["style"] in ("image_left", "image_only"))
+
+
 # ───────────────────────────── the seven styles ─────────────────────────────
 
 def _classic(page, W, H, p, info, nf, tf, pad):
     col_w, inner_h = (W - 3 * pad) / 2, H - 2 * pad
     color = _rgb(p["color"])
+    paras = details(p, info, with_name=p["show_name"])
+    if not p["show_name"]:                                  # no big name: the details use the whole width
+        if paras:
+            dsize, dlines = _fit_details(tf, paras, W - 2 * pad, inner_h, max_size=H * 0.34)
+            _draw_lines(page, tf, dlines, dsize, pad, pad, inner_h, color)
+        return
     size, lines = _fit_name(nf, info["name"], col_w, inner_h)
     _draw_lines(page, nf, lines, size, pad, pad, inner_h, color)
-    paras = details(p, info, with_name=p["show_name"])
     if paras:
         dsize, dlines = _fit_details(tf, paras, col_w, inner_h, max_size=size)
         _draw_lines(page, tf, dlines, dsize, 2 * pad + col_w, pad, inner_h, color)
@@ -246,6 +260,11 @@ def _script(page, W, H, p, info, nf, tf, pad):
     iw, ih = W - 2 * pad, H - 2 * pad
     color = _rgb(p["color"])
     paras = details(p, info, with_name=False, one_line_date=True)
+    if not p["show_name"]:
+        if paras:
+            dsize, dlines = _fit_details(tf, paras, iw, ih, max_size=H * 0.3)
+            _draw_lines(page, tf, dlines, dsize, pad, pad, ih, color)
+        return
     top = ih * (0.58 if paras else 0.9)
     span = (nf.ascender - nf.descender) or 1.2
     size = min(iw / (nf.width(info["name"], 1) or 1), top / span)
@@ -259,7 +278,7 @@ def _script(page, W, H, p, info, nf, tf, pad):
 
 
 def _image_left(page, W, H, p, info, nf, tf, pad):
-    if not _has_image(p):
+    if not _uses_picture(p):
         return _compact(page, W, H, p, info, nf, tf, pad)
     iw, ih = W - 3 * pad, H - 2 * pad
     left_w = iw * 0.44
@@ -271,7 +290,7 @@ def _image_left(page, W, H, p, info, nf, tf, pad):
 
 
 def _image_only(page, W, H, p, info, nf, tf, pad):
-    if not _has_image(p):
+    if not _uses_picture(p):
         return _compact(page, W, H, p, info, nf, tf, pad)
     iw, ih = W - 2 * pad, H - 2 * pad
     caption = " · ".join(t for t, _ in details(p, info) if t)
@@ -286,7 +305,7 @@ def _stamp(page, W, H, p, info, nf, tf, pad):
     iw, ih = W - 2 * pad - 2, H - 2 * pad - 2
     x, y = pad + 1, pad + 1
     accent, color = _rgb(p["accent"]), _rgb(p["color"])
-    if p["label"]:
+    if p["label"] and p["show_label"]:
         head = p["label"].upper()
         hsize = min(ih * 0.2, iw / (tf.width(head, 1) or 1))
         _draw_lines(page, tf, [head], hsize, x, y, hsize * 1.3, accent, align="center", width=iw)
@@ -308,6 +327,11 @@ def _minimal(page, W, H, p, info, nf, tf, pad):
     iw, ih = W - 2 * pad, H - 2 * pad
     color = _rgb(p["color"])
     date = " ".join(date_lines(p["date_format"], info["when"])).replace("Date: ", "") if p["show_date"] else ""
+    if not p["show_name"]:
+        if date:
+            dsize = min(ih * 0.4, iw / (tf.width(date, 1) or 1))
+            _draw_lines(page, tf, [date], dsize, pad, pad, ih, color, align="center", width=iw)
+        return
     top = ih * (0.68 if date else 1.0)
     span = (nf.ascender - nf.descender) or 1.2
     size = min(iw / (nf.width(info["name"], 1) or 1), top / span)
@@ -336,7 +360,15 @@ def render_profile(width, height, profile, info):
     pad = PAD * min(width, height)
     if p["border"] or p["style"] == "stamp":
         pad *= 1.6
-    STYLE_FUNCS.get(p["style"], _classic)(page, width, height, p, info, nf, tf, pad)
+    if p["show_picture"] and _has_image(p) and p["style"] not in ("image_left", "image_only"):
+        pic_w = width * 0.3                                  # the picture on the left, the style in the rest
+        page.insert_image(pymupdf.Rect(pad, pad, pad + pic_w, height - pad), filename=p["image"], keep_proportion=True)
+        inner = dict(p, show_picture=False, watermark="none", background="none", border=False)
+        sub = pymupdf.open("pdf", render_profile(width - pic_w - pad, height, inner, info))
+        page.show_pdf_page(pymupdf.Rect(pic_w + pad, 0, width, height), sub, 0)
+        sub.close()
+    else:
+        STYLE_FUNCS.get(p["style"], _classic)(page, width, height, p, info, nf, tf, pad)
     data = doc.tobytes(garbage=3, deflate=True)
     doc.close()
     return data

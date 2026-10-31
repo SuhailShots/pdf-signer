@@ -2,6 +2,18 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.7.5 - 2026-10-31
+
+### Added
+- Signature appearance: every component can be kept, removed or added. New switches for the heading, the name and the
+  signature picture (which can now sit beside any style), plus a certificate serial number line. Own text lines
+  were already possible.
+- A background picture of your own behind the text, with its own file, a strength slider and a Remove button.
+  Before, only the app logo or the signature picture could be used.
+
+### Fixed
+- Drawing a signature no longer crashes the app.
+
 ## 1.7.4 - 2026-10-31
 
 ### Changed

@@ -99,6 +99,60 @@ from PySide6.QtGui import QImage
 qi = QImage(dd.path)
 check(qi.hasAlphaChannel() and qi.pixelColor(0, 0).alpha() == 0, "drawn signature has a transparent background")
 
+# drawing with real mouse events and real painting (a name clash once made painting crash the app)
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QMouseEvent
+dd2 = appearancedlg.DrawSignatureDialog()
+dd2.show()
+cv = dd2.canvas
+cv.grab()                                              # paints the empty canvas
+for k, kind in enumerate(("press", "move", "move", "move", "release")):
+    pt = QPoint(40 + k * 60, 90 + (k % 2) * 40)
+    t = {"press": QEvent.MouseButtonPress, "move": QEvent.MouseMove, "release": QEvent.MouseButtonRelease}[kind]
+    ev = QMouseEvent(t, pt, cv.mapToGlobal(pt), Qt.LeftButton if kind != "move" else Qt.NoButton,
+                     Qt.LeftButton if kind != "release" else Qt.NoButton, Qt.NoModifier)
+    QApplication.sendEvent(cv, ev)
+cv.grab()                                              # paints with ink
+dd2.thick.setValue(50)
+check(cv.pen_width == 5.0, "thickness slider changes the pen")
+dd2._accept()
+check(dd2.path and os.path.exists(dd2.path), "a signature drawn with the mouse is saved")
+
+# components: keep, remove or add
+base = appearance.style_defaults("classic") | {"image": saved_img}
+def has(profile, text):
+    return text in text_of(stamp.render_profile(300, 100, profile, info))
+check(has(base | {"show_serial": True}, "3A5F9C21B07D"), "serial number can be added")
+check(not has(base | {"show_label": False}, "Digitally signed by"), "heading can be removed")
+for sid in ("classic", "script", "minimal", "stamp"):
+    prof = appearance.style_defaults(sid) | {"show_name": False}
+    check(not has(prof, "Suhail"), f"name can be removed in style {sid}")
+check(has(appearance.style_defaults("compact") | {"custom_text": "Authorised Signatory"}, "Authorised"), "own text lines can be added")
+pdf = stamp.render_profile(300, 100, base | {"show_picture": True}, info)
+d_ = pymupdf.open("pdf", pdf)
+check(len(d_[0].get_images()) == 1 and "Suhail" in d_[0].get_text(), "the picture can be added beside a text style")
+d_.close()
+pdf = stamp.render_profile(300, 100, base, info)
+d_ = pymupdf.open("pdf", pdf)
+check(len(d_[0].get_images()) == 0, "no picture unless it is switched on")
+d_.close()
+bgfile = os.path.join(T, "bg.png")
+bp = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 80, 80), False)
+bp.set_rect(bp.irect, (200, 30, 30))
+bp.save(bgfile)
+for mode, n in (("none", 0), ("app", 0), ("image", 1)):
+    d_ = pymupdf.open("pdf", stamp.render_profile(300, 100, base | {"watermark": mode, "watermark_image": bgfile}, info))
+    check(len(d_[0].get_images()) == n, f"background '{mode}' draws {n} picture(s)")
+    d_.close()
+def ink(opacity):
+    d_ = pymupdf.open("pdf", stamp.render_profile(300, 100, base | {"show_name": False, "watermark": "image", "watermark_image": bgfile,
+                                                              "watermark_opacity": opacity, "show_date": False, "show_reason": False,
+                                                              "show_location": False, "show_label": False}, info))
+    s_ = d_[0].get_pixmap(dpi=30).samples
+    d_.close()
+    return sum(255 - v for v in s_)
+check(ink(60) > ink(10), "background picture strength changes how strong it is")
+
 # the appearance window
 dlg = appearancedlg.AppearanceDialog(None, appearance.current_profile(), info)
 check(dlg.gallery.count() == 7, "window lists seven styles")

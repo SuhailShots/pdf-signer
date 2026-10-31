@@ -69,7 +69,7 @@ class _Canvas(QWidget):
         self.setFixedSize(560, 230)
         self.setCursor(Qt.CrossCursor)
         self.strokes = []              # [[QPointF]]
-        self.color, self.width = QColor("#14213D"), 3.2
+        self.color, self.pen_width = QColor("#14213D"), 3.2
         self._down = False
 
     def _path(self, pts):
@@ -89,7 +89,7 @@ class _Canvas(QWidget):
         p.setPen(QColor("#A0A6AE"))
         if not self.strokes:
             p.drawText(self.rect(), Qt.AlignCenter, "Sign here with your mouse, trackpad, finger or pen")
-        pen = QPen(self.color, self.width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        pen = QPen(self.color, self.pen_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         p.setPen(pen)
         for s in self.strokes:
             if len(s) == 1:
@@ -114,7 +114,7 @@ class _Canvas(QWidget):
         """The drawing on a transparent background, cropped to the ink, at 3x the on-screen size."""
         pts = [p for s in self.strokes for p in s]
         xs, ys = [p.x() for p in pts], [p.y() for p in pts]
-        m = self.width * 2
+        m = self.pen_width * 2
         box = QRectF(min(xs) - m, min(ys) - m, max(xs) - min(xs) + 2 * m, max(ys) - min(ys) + 2 * m)
         k = 3.0
         img = QImage(int(box.width() * k), int(box.height() * k), QImage.Format_ARGB32)
@@ -123,7 +123,7 @@ class _Canvas(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.scale(k, k)
         p.translate(-box.topLeft())
-        p.setPen(QPen(self.color, self.width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(self.color, self.pen_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         for s in self.strokes:
             p.drawPoint(s[0]) if len(s) == 1 else p.drawPath(self._path(s))
         p.end()
@@ -155,7 +155,7 @@ class DrawSignatureDialog(QDialog):
         self.thick.setRange(12, 70)
         self.thick.setValue(32)
         self.thick.setFixedWidth(120)
-        self.thick.valueChanged.connect(lambda v: (setattr(self.canvas, "width", v / 10), self.canvas.update()))
+        self.thick.valueChanged.connect(lambda v: (setattr(self.canvas, "pen_width", v / 10), self.canvas.update()))
         row.addWidget(self.thick)
         row.addStretch(1)
         undo = QPushButton("Undo")
@@ -355,24 +355,27 @@ class AppearanceDialog(QDialog):
         w.setLayout(row)
         row.setContentsMargins(0, 0, 0, 0)
         sec.addRow(w)
-        sec.addRow(_label("Used by the “Image + details” and “Image only” styles, or faintly behind the text.",
+        sec.addRow(_label("Used by the “Image + details” and “Image only” styles, or beside any other style when “Signature picture” is ticked.",
                           "Small", wrap=True))
 
         # details
-        sec = self._section(form, "Details")
-        self.label_edit = QLineEdit()
-        self.label_edit.setPlaceholderText("Heading, e.g. Digitally signed by")
-        self.label_edit.textEdited.connect(lambda v: self._set("label", v))
-        sec.addRow("Heading", self.label_edit)
+        sec = self._section(form, "Components")
+        sec.addRow(_label("Tick what should appear in the signature, untick what should not. Add your own lines "
+                          "at the bottom.", "Small", wrap=True))
         self.checks = {}
-        for key, text in (("show_name", "Name"), ("show_date", "Date and time"), ("show_reason", "Reason"),
-                          ("show_location", "Location"), ("show_contact", "Contact"),
-                          ("show_org", "Organisation (from certificate)"),
-                          ("show_issuer", "Certifying authority (issuer)")):
+        for key, text in (("show_label", "Heading"), ("show_name", "Name"), ("show_picture", "Signature picture"),
+                          ("show_date", "Date and time"), ("show_reason", "Reason"), ("show_location", "Location"),
+                          ("show_contact", "Contact"), ("show_org", "Organisation (from certificate)"),
+                          ("show_issuer", "Certifying authority (issuer)"),
+                          ("show_serial", "Certificate serial number")):
             cb = QCheckBox(text)
             cb.toggled.connect(lambda on, k=key: self._set(k, on))
             self.checks[key] = cb
             sec.addRow(cb)
+        self.label_edit = QLineEdit()
+        self.label_edit.setPlaceholderText("Heading, e.g. Digitally signed by")
+        self.label_edit.textEdited.connect(lambda v: self._set("label", v))
+        sec.addRow("Heading text", self.label_edit)
         self.date_fmt = QComboBox()
         for fid, text in appearance.DATE_FORMATS:
             self.date_fmt.addItem(text, fid)
@@ -398,11 +401,35 @@ class AppearanceDialog(QDialog):
             self.background.addItem(text, val)
         self.background.activated.connect(lambda *_: self._set("background", self.background.currentData()))
         sec.addRow("Background", self.background)
+        form.addStretch(1)
+
+        # background mark
+        sec = self._section(form, "Background behind the text")
         self.watermark = QComboBox()
-        for text, val in (("The faint app logo", "app"), ("None", "none"), ("My signature picture, faint", "image")):
+        for text, val in (("None", "none"), ("The faint app logo", "app"), ("A picture of my choice, faint", "image")):
             self.watermark.addItem(text, val)
-        self.watermark.activated.connect(lambda *_: self._set("watermark", self.watermark.currentData()))
-        sec.addRow("Behind the text", self.watermark)
+        self.watermark.activated.connect(self._watermark_changed)
+        sec.addRow(self.watermark)
+        self.bg_pic = QLabel("No background picture")
+        self.bg_pic.setFixedHeight(56)
+        self.bg_pic.setAlignment(Qt.AlignCenter)
+        self.bg_pic.setStyleSheet("background:#FFFFFF; border:1px dashed #AAB; color:#888;")
+        sec.addRow(self.bg_pic)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        for text, slot in (("Choose picture…", self._choose_bg), ("Remove", self._remove_bg)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        w = QWidget()
+        w.setLayout(row)
+        sec.addRow(w)
+        self.bg_opacity = QSlider(Qt.Horizontal)
+        self.bg_opacity.setRange(5, 70)
+        self.bg_opacity.valueChanged.connect(lambda v: self._set("watermark_opacity", v))
+        sec.addRow("Picture strength", self.bg_opacity)
+        sec.addRow(_label("Without a background picture of its own, “A picture of my choice” uses your signature "
+                          "picture.", "Small", wrap=True))
         form.addStretch(1)
 
     def _fill_fonts(self):
@@ -442,8 +469,10 @@ class AppearanceDialog(QDialog):
 
     def _choose_style(self, sid):
         """Switch style: take that style's look (fonts, colours, border) but keep the details the user chose."""
-        keep = {k: self.p[k] for k in ("display_name", "image", "show_reason", "show_location", "show_contact",
-                                       "show_org", "show_issuer", "show_date", "date_format", "custom_text")}
+        keep = {k: self.p[k] for k in ("display_name", "image", "show_name", "show_label", "show_reason",
+                                       "show_location", "show_contact", "show_org", "show_issuer", "show_serial",
+                                       "show_date", "date_format", "custom_text", "watermark_image",
+                                       "watermark_opacity")}
         d = appearance.style_defaults(sid)
         self.p.update(d)
         self.p.update(keep)
@@ -472,6 +501,7 @@ class AppearanceDialog(QDialog):
         self.border.setChecked(bool(p["border"]))
         self.background.setCurrentIndex(max(0, self.background.findData(p["background"])))
         self.watermark.setCurrentIndex(max(0, self.watermark.findData(p["watermark"])))
+        self.bg_opacity.setValue(int(p["watermark_opacity"]))
         self._show_picture()
         self._refresh_presets()
         self._loading = False
@@ -525,6 +555,7 @@ class AppearanceDialog(QDialog):
                 self.p["image"] = appearance.import_image(path)
             except OSError as ex:
                 return QMessageBox.warning(self, "Signature picture", str(ex))
+            self.p["show_picture"] = True
             if self.p["style"] not in ("image_left", "image_only"):
                 self.p["style"] = "image_left"
             self._load_into_controls()
@@ -534,6 +565,7 @@ class AppearanceDialog(QDialog):
         d = DrawSignatureDialog(self)
         if d.exec() == QDialog.Accepted and d.path:
             self.p["image"] = d.path
+            self.p["show_picture"] = True
             if self.p["style"] not in ("image_left", "image_only"):
                 self.p["style"] = "image_left"
             self._load_into_controls()
@@ -541,7 +573,30 @@ class AppearanceDialog(QDialog):
 
     def _remove_picture(self):
         self.p["image"] = ""
-        if self.p["watermark"] == "image":
+        self.p["show_picture"] = False
+        self._load_into_controls()
+        self._render()
+
+    def _watermark_changed(self, *_):
+        self._set("watermark", self.watermark.currentData())
+        if self.watermark.currentData() == "image" and not self.p["watermark_image"] and not self.p["image"]:
+            self._choose_bg()
+
+    def _choose_bg(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a background picture", "",
+                                              "Pictures (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)")
+        if path:
+            try:
+                self.p["watermark_image"] = appearance.import_image(path)
+            except OSError as ex:
+                return QMessageBox.warning(self, "Background picture", str(ex))
+            self.p["watermark"] = "image"
+            self._load_into_controls()
+            self._render()
+
+    def _remove_bg(self):
+        self.p["watermark_image"] = ""
+        if self.p["watermark"] == "image" and not self.p["image"]:
             self.p["watermark"] = "none"
         self._load_into_controls()
         self._render()
@@ -554,6 +609,12 @@ class AppearanceDialog(QDialog):
         else:
             self.pic.setPixmap(QPixmap())
             self.pic.setText("No picture")
+        bg = self.p["watermark_image"]
+        if bg and os.path.exists(bg):
+            self.bg_pic.setPixmap(QPixmap(bg).scaled(300, 50, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.bg_pic.setPixmap(QPixmap())
+            self.bg_pic.setText("No background picture")
 
     # ---------- rendering ----------
     def _render(self):
@@ -575,8 +636,8 @@ class AppearanceDialog(QDialog):
             it = self.gallery.item(i)
             prof = dict(self.p)
             prof.update(appearance.style_defaults(it.data(Qt.UserRole)))
-            for k in ("display_name", "image", "show_reason", "show_location", "show_org", "show_issuer",
-                      "show_date", "date_format"):
+            for k in ("display_name", "image", "show_name", "show_label", "show_reason", "show_location", "show_org",
+                      "show_issuer", "show_serial", "show_date", "date_format", "watermark_image"):
                 prof[k] = self.p[k]
             if prof["style"] in ("image_left", "image_only") and not prof["image"]:
                 prof["image"] = ""

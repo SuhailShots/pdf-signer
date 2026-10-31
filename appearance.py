@@ -30,15 +30,19 @@ BASE = {
     "display_name": "",                 # empty: use the name in the certificate
     "name_font": "sans",                # font key (see fonts.py)
     "text_font": "sans",
-    "label": "Digitally signed by",     # empty: no label line
-    "show_name": True,                  # the name inside the detail lines
+    "label": "Digitally signed by",     # the heading text
+    "show_label": True,                 # show the heading
+    "show_name": True,                  # show the name
+    "show_picture": False,              # show the signature picture (the picture styles always do)
     "show_date": True, "date_format": "adobe",
     "show_reason": True, "show_location": True, "show_contact": False,
-    "show_issuer": False, "show_org": False,
+    "show_issuer": False, "show_org": False, "show_serial": False,
     "custom_text": "",
     "color": "#000000", "accent": "#C62828",
     "border": False, "background": "none",      # none | white | tint
-    "watermark": "app",                         # app | none | image
+    "watermark": "app",                         # app | none | image (the background mark)
+    "watermark_image": "",                      # path of the background picture; empty: use the signature picture
+    "watermark_opacity": 20,                    # strength of a background picture, percent
     "image": "",                                # path of the signature picture
 }
 
@@ -46,8 +50,8 @@ BASE = {
 _PRESETS = {
     "classic": {},
     "script": {"name_font": "script", "watermark": "none"},
-    "image_left": {"watermark": "none", "show_name": True},
-    "image_only": {"watermark": "none", "label": "Digitally signed by"},
+    "image_left": {"watermark": "none", "show_name": True, "show_picture": True},
+    "image_only": {"watermark": "none", "label": "Digitally signed by", "show_picture": True},
     "compact": {"watermark": "none"},
     "stamp": {"watermark": "none", "border": True, "color": "#1B3A8A", "accent": "#1B3A8A", "label": "Digitally signed"},
     "minimal": {"name_font": "script", "watermark": "none", "label": "", "show_reason": False, "show_location": False},
