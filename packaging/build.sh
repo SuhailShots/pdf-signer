@@ -2,7 +2,7 @@
 # Builds dist/PDF Signer.app, dist/PDF-Signer-<ver>.dmg and dist/PDF-Signer-<ver>.pkg
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -x .venv/bin/python ] || { python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt pyinstaller; }
+[ -x .venv/bin/python ] || { python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt pyinstaller==6.22.3; }
 VERSION=$(.venv/bin/python -c "import version; print(version.APP_VERSION)")
 APP="dist/PDF Signer.app"
 
