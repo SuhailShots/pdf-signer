@@ -24,7 +24,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, QSize, Q
 from PySide6.QtGui import QTransform, QAction, QActionGroup, QBrush, QColor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtPrintSupport import QPageSetupDialog, QPrinter
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsRectItem,
+    QPinchGesture, QScroller, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsRectItem,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -42,6 +42,8 @@ import theme
 import tokens
 import verify
 import editdialogs
+import appearance
+import appearancedlg
 from docactions import DocActionsMixin
 from editor import EditorMixin, FindBar
 from workdoc import NeedsPassword, WorkDoc
@@ -178,6 +180,12 @@ class PdfView(QGraphicsView):
         self._start = self._rubber = self._page_for_drag = None
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
+        if sys.platform != "darwin":
+            # Two-finger pinch on touch screens. Not on macOS: there Qt's pinch recogniser would swallow the
+            # trackpad's own pinch and smart-zoom events, which are handled directly in viewportEvent.
+            self.viewport().grabGesture(Qt.PinchGesture)
+        self.viewport().setAttribute(Qt.WA_AcceptTouchEvents, True)
+        QScroller.grabGesture(self.viewport(), QScroller.TouchGesture)   # one-finger drag scrolls on touch screens
         self.verticalScrollBar().valueChanged.connect(self.win.on_scroll)
 
     def page_item_at(self, pos):
@@ -244,9 +252,32 @@ class PdfView(QGraphicsView):
 
     def wheelEvent(self, e):
         if e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
-            self.win.set_zoom(self.win.zoom * (1.1 if e.angleDelta().y() > 0 else 1 / 1.1))
+            # smooth: one wheel notch (120) is about 20 %; a precision touchpad pinch on Windows arrives here
+            # as Ctrl+wheel with small steps
+            self.win.zoom_at(self.win.zoom * 1.0015 ** e.angleDelta().y(), e.position())
+            e.accept()
         else:
             super().wheelEvent(e)
+
+    def viewportEvent(self, e):
+        t = e.type()
+        if t == QEvent.NativeGesture:                  # macOS trackpad: pinch, smart zoom (two-finger double tap)
+            gt = e.gestureType()
+            if gt == Qt.ZoomNativeGesture:
+                self.win.zoom_at(self.win.zoom * (1 + e.value()), e.position())
+                return True
+            if gt == Qt.SmartZoomNativeGesture:
+                self.win.smart_zoom(e.position())
+                return True
+        elif t == QEvent.Gesture:                      # touch screens: two-finger pinch
+            g = e.gesture(Qt.PinchGesture)
+            if g is not None:
+                if g.changeFlags() & QPinchGesture.ScaleFactorChanged:
+                    pos = self.viewport().mapFromGlobal(g.hotSpot().toPoint())
+                    self.win.zoom_at(self.win.zoom * g.scaleFactor(), QPointF(pos))
+                e.accept()
+                return True
+        return super().viewportEvent(e)
 
     def keyPressEvent(self, e):
         if self.win.view_key(e):
@@ -366,6 +397,8 @@ class _Bridge(QObject):
     signed = Signal(str, str)           # destination path, signer name
     failed = Signal(str)
     validated = Signal(str, object)     # pdf path, verify.DocInfo
+    ocr_progress = Signal(int, int)     # pages done, total
+    ocr_done = Signal(object, str)      # {page: (words, dpi)}, error message
 
 
 # ───────────────────────────── main window ─────────────────────────────
@@ -391,6 +424,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.render_gen = 0
         self.renderer = PageRenderer()
         self.renderer.rendered.connect(self._on_rendered)
+        self._zoom_anchor = None
         self._zoom_timer = QTimer(self, singleShot=True, interval=180)
         self._zoom_timer.timeout.connect(self._commit_zoom)
         self._icon_targets = []
@@ -755,6 +789,15 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setFixedHeight(112)
         lay.addWidget(self.preview)
+        self.style_box = QComboBox()
+        self.style_box.setMinimumHeight(32)
+        self.style_box.activated.connect(self._pick_appearance)
+        customize = QPushButton("Customize appearance…")
+        customize.setToolTip("Style, name, font, picture and details of the visible signature")
+        customize.clicked.connect(self.customize_appearance)
+        lay.addWidget(self.style_box)
+        lay.addWidget(customize)
+        self._fill_style_box()
         lay.addStretch(1)
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
@@ -914,13 +957,49 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
             self._readers = readers
             QTimer.singleShot(800, lambda: self.refresh_identities(manual=False))
 
+    def _fill_style_box(self):
+        data = appearance.load()
+        cur = data["current"]
+        self.style_box.clear()
+        for pr in appearance.all_presets(data):
+            self.style_box.addItem(pr["name"], pr["id"])
+        i = self.style_box.findData(cur["id"])
+        if i < 0 or any(pr["id"] == cur["id"] and appearance.normalized(pr) != appearance.normalized(cur)
+                        for pr in appearance.all_presets(data)):
+            self.style_box.insertItem(0, "Custom", "custom")
+            i = 0
+        self.style_box.setCurrentIndex(i)
+
+    def _pick_appearance(self, *_):
+        pid = self.style_box.currentData()
+        for pr in appearance.all_presets():
+            if pr["id"] == pid:
+                keep = appearance.current_profile()
+                if not pr.get("image") and keep.get("image"):
+                    pr = dict(pr, image=keep["image"])
+                appearance.set_current(pr)
+        self.update_preview()
+
+    def _appearance_info(self, with_cert=True):
+        prof = appearance.current_profile()
+        i = self.selected_identity() if with_cert else None
+        kw = dict(reason=self.reason.text(), location=self.location.text(), contact=self.contact.text())
+        if i:
+            return stamp.cert_info(i.cert, display_name=prof["display_name"], **kw)
+        return stamp.sample_info(prof["display_name"] or "Your Name", **kw)
+
+    def customize_appearance(self):
+        dlg = appearancedlg.AppearanceDialog(self, appearance.current_profile(), self._appearance_info())
+        if dlg.exec() == QDialog.Accepted and dlg.result_profile:
+            appearance.set_current(dlg.result_profile)
+            self._fill_style_box()
+            self.update_preview()
+
     def update_preview(self):
         if not hasattr(self, "preview"):
             return
-        i = self.selected_identity()
-        name = stamp.signer_name(i.cert) if i else "Your Name"
         w, h = 300, 100
-        data = stamp.render(w, h, name, reason=self.reason.text(), location=self.location.text())
+        data = stamp.render_profile(w, h, appearance.current_profile(), self._appearance_info())
         d = pymupdf.open("pdf", data)
         dpr = self.devicePixelRatioF()
         pix = d[0].get_pixmap(matrix=pymupdf.Matrix(dpr, dpr), alpha=False)
@@ -1082,7 +1161,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
             elif empty:
                 self.show_banner("info", field_note.strip().replace("It has", "This document has"),
                                  "Go to field", lambda: self.go_to_field(empty[0]), "chev_right")
-            else:
+            elif not self.check_scanned():
                 self.banner.hide()
             return
         kind, text = verify.summary(info.signatures)
@@ -1269,8 +1348,9 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.fit_mode = None
         self._apply_zoom(z)
 
-    def _apply_zoom(self, z):
-        """Zoom instantly by scaling the view; re-render sharp pages once zooming pauses."""
+    def _apply_zoom(self, z, anchor=None):
+        """Zoom instantly by scaling the view; re-render sharp pages once zooming pauses.
+        anchor: viewport point (QPointF) that stays put on screen (a pinch's centre, the cursor); default: centre."""
         if not self.doc:
             return
         self.zoom = min(max(z, 0.1), 6.0)
@@ -1279,23 +1359,54 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
             self.rebuild()
             self.go_to_page(0)
             return
-        center = self.view.mapToScene(self.view.viewport().rect().center())
+        vp = self.view.viewport().rect()
+        anchor = QPointF(anchor) if anchor is not None else QPointF(vp.center())
+        if self._zoom_anchor is None:                          # first step of a zoom: remember what is under the anchor
+            self._zoom_anchor = (self.view.mapToScene(anchor.toPoint()), anchor)
+        scene_pt, anchor = self._zoom_anchor
         f = self.zoom / self.zoom_built
         self.view.setTransform(QTransform.fromScale(f, f))
-        self.view.centerOn(center)
+        self._scroll_point_to(scene_pt, anchor)
         self._zoom_timer.start()
+
+    def _scroll_point_to(self, scene_pt, viewport_pt):
+        """Scroll so that scene_pt appears at viewport_pt."""
+        p = self.view.mapFromScene(scene_pt)
+        hb, vb = self.view.horizontalScrollBar(), self.view.verticalScrollBar()
+        hb.setValue(hb.value() + p.x() - int(viewport_pt.x()))
+        vb.setValue(vb.value() + p.y() - int(viewport_pt.y()))
+
+    def zoom_at(self, new_zoom, viewport_pt):
+        """Zoom to new_zoom keeping the point under viewport_pt where it is (pinch, Ctrl+wheel)."""
+        self.fit_mode = None
+        self._apply_zoom(new_zoom, viewport_pt)
+
+    def smart_zoom(self, viewport_pt):
+        """Two-finger double tap: toggle between fit-width and a closer view around the tap."""
+        if not self.doc or not self.page_items:
+            return
+        w = max(p.rect.width for p in self.doc)
+        fit = (self.view.viewport().width() - 2 * GAP - 12) / w
+        if abs(self.zoom - fit) < 0.04 * fit:
+            self._zoom_anchor = None
+            self.zoom_at(min(fit * 2.0, 5.0), viewport_pt)
+        else:
+            self._zoom_anchor = None
+            self.fit_width()
 
     def _commit_zoom(self):
         if not self.page_items:
             return
-        center = self.view.mapToScene(self.view.viewport().rect().center())
-        page = max(bisect.bisect_right(self._page_tops, center.y()) - 1, 0)
+        scene_pt, anchor = self._zoom_anchor or (self.view.mapToScene(self.view.viewport().rect().center()),
+                                                 QPointF(self.view.viewport().rect().center()))
+        self._zoom_anchor = None
+        page = max(bisect.bisect_right(self._page_tops, scene_pt.y()) - 1, 0)
         old = self.zoom_built
-        rel_y = (center.y() - self.page_items[page].y()) / old
-        rel_x = center.x() / old
+        rel_y = (scene_pt.y() - self.page_items[page].y()) / old
+        rel_x = scene_pt.x() / old
         self.view.resetTransform()
         self.rebuild()
-        self.view.centerOn(rel_x * self.zoom, self.page_items[page].y() + rel_y * self.zoom)
+        self._scroll_point_to(QPointF(rel_x * self.zoom, self.page_items[page].y() + rel_y * self.zoom), anchor)
         self.render_visible()
 
     def on_view_resized(self):
@@ -1690,7 +1801,8 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         s.setValue("reason", self.reason.text())
         s.setValue("location", self.location.text())
         s.setValue("contact", self.contact.text())
-        meta = (placements, self.reason.text(), self.location.text(), self.contact.text(), lock)
+        meta = (placements, self.reason.text(), self.location.text(), self.contact.text(), lock,
+                appearance.current_profile())
         src = self.work.path            # includes any edits made in this session
         before = list(self.sig_infos) if self.doc_info is not None else None
         has_unchosen = len(self.doc_info.empty_fields) > len(self._chosen_empty_fields())
@@ -1852,9 +1964,19 @@ def list_printers_cli():
         print("No printers installed (Save as PDF is still available).")
 
 
+def ocr_check_cli():
+    """`PDF Signer --ocr-check`: which text recognition engines work, and what they read from a test picture."""
+    import ocr
+    engines, words = ocr.selftest() if ocr.engines() else (ocr.engines(), [])
+    print("OCR engines:", engines or "none")
+    print("Read from test picture:", words)
+
+
 def main():
     if "--list-tokens" in sys.argv:
         return list_tokens_cli()
+    if "--ocr-check" in sys.argv:
+        return ocr_check_cli()
     if "--list-printers" in sys.argv:
         return list_printers_cli()
     app = SignerApp(sys.argv)

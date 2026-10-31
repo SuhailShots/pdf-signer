@@ -13,7 +13,7 @@ for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal
     datas += d
     binaries += b
     hiddenimports += h
-hiddenimports += ["Security", "objc", "Foundation"]
+hiddenimports += ["Security", "objc", "Foundation", "Vision", "Quartz", "CoreML"]
 
 a = Analysis(
     [os.path.join(ROOT, "app.py")],

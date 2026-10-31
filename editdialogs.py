@@ -668,3 +668,31 @@ def form_field_dialog(parent):
         return dict(kind=kind.currentData(), name=name.text().strip(),
                     choices=[c.strip() for c in choices.text().split(",") if c.strip()])
     return None
+
+
+def ocr_dialog(parent, current, count, engine_label, languages, default_language):
+    d = _Base(parent, "Recognize text (OCR)",
+              f"Reads the text in scanned pages with {engine_label} and adds it invisibly behind the picture, so "
+              "you can search, select and copy it. The pages look exactly the same.", width=500)
+    box, pages = _pages_row(count, current)
+    lang = QComboBox()
+    for label, code in languages:
+        lang.addItem(label, code)
+    i = lang.findData(default_language)
+    lang.setCurrentIndex(max(0, i))
+    quality = QComboBox()
+    for text, val in (("Standard (200 dpi)", 200), ("High (300 dpi)", 300), ("Highest (400 dpi, slower)", 400)):
+        quality.addItem(text, val)
+    quality.setCurrentIndex(1)
+    skip = QCheckBox("Skip pages that already have selectable text")
+    skip.setChecked(True)
+    d.form.addRow("Pages", box)
+    d.form.addRow("Language", lang)
+    d.form.addRow("Quality", quality)
+    d.root.insertWidget(2, skip)
+    d.buttons("Recognize")
+    while d.run():
+        r = _validated(d, [pages])
+        if r is not None:
+            return dict(pages=r[0], language=lang.currentData(), dpi=quality.currentData(), skip_text=skip.isChecked())
+    return None

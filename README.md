@@ -56,6 +56,30 @@ that rewrite the file (deleting or moving pages, redaction) ask first, because t
 
 Not included: OCR of scanned pages (needs Tesseract), Word/Excel/PowerPoint export, reflowing paragraph editing.
 
+## Signature appearance
+*Customize appearance…* in the signing panel opens a window where you choose how the visible signature looks:
+- **Seven styles:** Classic (large name + details, faint logo), Handwritten, Image + details, Image only, Compact
+  text, Rubber stamp and Minimal. Pick one and see it live; save your own variations as presets.
+- **Name and font:** use the name from the certificate or type another; pick a font for the name and for the
+  details. Handwriting fonts already on your computer are listed, and *Add a font file…* adds any .ttf/.otf/.ttc.
+- **Picture:** choose an image of your signature or draw one with the mouse, trackpad, finger or pen.
+- **Details:** heading, date (and its format), reason, location, contact, organisation, issuer, extra lines.
+- **Look:** colours, border, background, and what appears faintly behind the text (app logo or your picture).
+
+Your presets and pictures live in `~/Library/Application Support/PDF Signer` (macOS) or `%APPDATA%\PDF Signer`
+(Windows). The look never affects the validity of the signature.
+
+## OCR (scanned documents)
+*Edit → Recognize Text (OCR)…* turns scanned pages into searchable, selectable text without changing how they look.
+It uses the engine built into the system, so nothing extra is installed: Apple Vision on macOS (including Hindi and
+many other languages, detected automatically), Windows OCR on Windows, or Tesseract if present. When a document opens
+and looks scanned, the app offers to run it.
+
+## Gestures
+Pinch on a trackpad or touch screen to zoom around the fingers, two-finger double-tap (macOS) for smart zoom,
+Ctrl/⌘ + scroll wheel to zoom, two-finger scroll or one-finger drag to scroll, Home/End for the first/last page and
+Space/Shift+Space for a screenful down/up.
+
 ## Printing
 **File → Print…** (⌘P / Ctrl+P) or the **Print** button: choose the printer, copies and collation, pages
 (all, current, or ranges like `1-3, 5`, optionally reversed), paper size, orientation (auto portrait/landscape per

@@ -12,7 +12,10 @@ sys.path.insert(0, ROOT)
 from version import APP_AUTHOR, APP_NAME, APP_VERSION  # noqa: E402
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal"):
+WINRT = ("winrt.runtime", "winrt.windows.foundation", "winrt.windows.foundation.collections",
+         "winrt.windows.globalization", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
+         "winrt.windows.storage.streams")                     # Windows' built-in OCR engine
+for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal") + WINRT:
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

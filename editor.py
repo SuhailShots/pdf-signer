@@ -1042,6 +1042,17 @@ class EditorMixin:
         if k in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel_annot:
             self.delete_selected()
             return True
+        if k == Qt.Key_Home and e.modifiers() == Qt.NoModifier and self.doc:
+            self.go_to_page(0)
+            return True
+        if k == Qt.Key_End and e.modifiers() == Qt.NoModifier and self.doc:
+            self.go_to_page(len(self.doc) - 1)
+            return True
+        if k == Qt.Key_Space and self.doc:                       # Space / Shift+Space: a screenful down / up
+            sb = self.view.verticalScrollBar()
+            step = self.view.viewport().height() * 0.9
+            sb.setValue(int(sb.value() + (-step if e.modifiers() & Qt.ShiftModifier else step)))
+            return True
         if k == Qt.Key_Escape:
             self.clear_selection()
             self.clear_annot_selection()
