@@ -1994,8 +1994,9 @@ def main():
     # Some token drivers (e.g. HyperPKI, CryptoID) keep background threads that make a normal
     # interpreter shutdown wait several seconds. Everything is saved by now, so leave at once.
     QSettings().sync()
-    sys.stdout.flush()
-    sys.stderr.flush()
+    for stream in (sys.stdout, sys.stderr):          # a windowed Windows app has neither
+        if stream:
+            stream.flush()
     os._exit(code)
 
 
