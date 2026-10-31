@@ -12,6 +12,7 @@ sys.path.insert(0, ROOT)
 from version import APP_AUTHOR, APP_NAME, APP_VERSION  # noqa: E402
 
 datas, binaries, hiddenimports = [], [], []
+datas += [(os.path.join(ROOT, "assets", "fonts"), os.path.join("assets", "fonts"))]
 WINRT = ("winrt.runtime", "winrt.windows.foundation", "winrt.windows.foundation.collections",
          "winrt.windows.globalization", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
          "winrt.windows.storage.streams")                     # Windows' built-in OCR engine

@@ -8,6 +8,7 @@ sys.path.insert(0, ROOT)
 from version import APP_VERSION as VERSION
 
 datas, binaries, hiddenimports = [], [], []
+datas += [(os.path.join(ROOT, "assets", "fonts"), os.path.join("assets", "fonts"))]
 for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal"):
     d, b, h = collect_all(pkg)
     datas += d
