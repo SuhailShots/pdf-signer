@@ -84,7 +84,9 @@ jobs:
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
+          retention-days: 3
           name: PDF-Signer-Windows
           path: |
             dist/PDF-Signer-Setup-*.exe
@@ -114,7 +116,9 @@ jobs:
           packaging/build.sh
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
+          retention-days: 3
           name: PDF-Signer-macOS
           path: |
             dist/PDF-Signer-*.dmg

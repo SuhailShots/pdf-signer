@@ -257,7 +257,12 @@ ok("a link opens in the browser")
 click(vp(2, 150, 662))
 assert wait_for(lambda: any(x["value"] == "Reviewed by Suhail" for x in docops.list_widgets(w.doc[2])))
 click(vp(2, 82, 700))
+wait_for(lambda: False, 0.3)
 vals = {x["name"]: x["value"] for x in docops.list_widgets(w.doc[2])}
+if vals.get("agree") in ("Off", "", None):
+    print("DIAGNOSTIC checkbox not ticked:", {"tool": w.tool, "version": w.work.version, "widgets": [(r.x0, r.y0, r.x1, r.y1, x["kind"], x["value"]) for r, x in w._widgets_for(2)],
+          "viewport": (w.view.viewport().width(), w.view.viewport().height()), "zoom": w.zoom_built, "pos": tuple(vp(2, 82, 700).toTuple()),
+          "page_item": (w.page_items[2].pos().x(), w.page_items[2].pos().y(), w.page_items[2].w, w.page_items[2].h)}, flush=True)
 assert vals["full_name"] == "Reviewed by Suhail" and vals["agree"] not in ("Off", "", None), vals
 ok("fill a text field and tick a checkbox")
 
