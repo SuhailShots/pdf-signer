@@ -70,12 +70,16 @@ assert "Account number" in text and "fifteen days" in text, text
 assert len(sp.search_for("Account number")) == 2     # one box per line, like the original page
 got = [(w[4], pymupdf.Rect(w[:4])) for w in sp.get_text("words")]
 errs = []
-for (t1, r1), (t2, r2) in zip(truth, got):
-    if t1 == t2:
+pool = list(got)
+for t1, r1 in truth:                                   # match each word to the closest recognised word of the same text
+    same = [g for g in pool if g[0] == t1]
+    if same:
+        t2, r2 = min(same, key=lambda g: abs(g[1].x0 - r1.x0) + abs(g[1].y0 - r1.y0))
+        pool.remove((t2, r2))
         errs.append(max(abs(r1.x0 - r2.x0), abs(r1.x1 - r2.x1), abs(r1.y0 - r2.y0), abs(r1.y1 - r2.y1)))
 errs.sort()
 LIMIT = 8 if sys.platform == "win32" else 5          # Windows OCR draws looser word boxes than Apple Vision
-assert len(errs) > 0.8 * len(truth) and errs[len(errs) // 2] < LIMIT, f"layer is misplaced: median {errs[len(errs) // 2]:.1f} pt"
+assert len(errs) > 0.8 * len(truth) and errs[len(errs) // 2] < LIMIT, f"layer is misplaced: {len(errs)} of {len(truth)} words matched, median {errs[len(errs) // 2] if errs else -1:.1f} pt"
 ok(f"text layer is searchable and lines up with the picture (median error {errs[len(errs) // 2]:.1f} pt)")
 
 # 3. text selection works on the recognised words
