@@ -86,7 +86,7 @@ for _ in range(12):                                   # a pinch out: many small 
 assert w.zoom > z0 * 1.4, (z0, w.zoom)
 mid = page_point_under(anchor)
 assert mid[0] == before[0] and abs(mid[1] - before[1]) < 2 and abs(mid[2] - before[2]) < 2, (before, mid)
-ok(f"pinch out zooms {z0:.2f} → {w.zoom:.2f} around the fingers, instantly")
+ok(f"pinch out zooms {z0:.2f} -> {w.zoom:.2f} around the fingers, instantly")
 
 assert wait_for(lambda: w._zoom_anchor is None and abs(w.zoom_built - w.zoom) < 1e-6), "sharp re-render never happened"
 pump(300)

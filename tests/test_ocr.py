@@ -74,7 +74,8 @@ for (t1, r1), (t2, r2) in zip(truth, got):
     if t1 == t2:
         errs.append(max(abs(r1.x0 - r2.x0), abs(r1.x1 - r2.x1), abs(r1.y0 - r2.y0), abs(r1.y1 - r2.y1)))
 errs.sort()
-assert len(errs) > 0.8 * len(truth) and errs[len(errs) // 2] < 5, f"layer is misplaced: median {errs[len(errs) // 2]:.1f} pt"
+LIMIT = 8 if sys.platform == "win32" else 5          # Windows OCR draws looser word boxes than Apple Vision
+assert len(errs) > 0.8 * len(truth) and errs[len(errs) // 2] < LIMIT, f"layer is misplaced: median {errs[len(errs) // 2]:.1f} pt"
 ok(f"text layer is searchable and lines up with the picture (median error {errs[len(errs) // 2]:.1f} pt)")
 
 # 3. text selection works on the recognised words
