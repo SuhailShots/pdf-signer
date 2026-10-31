@@ -83,14 +83,16 @@ jobs:
           Compress-Archive -Path "dist\PDF Signer" -DestinationPath "dist\PDF-Signer-$version-Windows-portable.zip"
           Get-ChildItem dist
 
-      - uses: actions/upload-artifact@v4
+      - name: Attach to the GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          retention-days: 3
-          name: PDF-Signer-Windows
-          path: |
-            dist/PDF-Signer-Setup-*.exe
-            dist/PDF-Signer-*-Windows-portable.zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --title "PDF Signer $env:GITHUB_REF_NAME" --generate-notes 2>$null
+          $global:LASTEXITCODE = 0                                  # already created by the other job: fine
+          gh release upload "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem dist\PDF-Signer-Setup-*.exe, dist\PDF-Signer-*-Windows-portable.zip).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
     runs-on: macos-14
@@ -115,25 +117,10 @@ jobs:
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_edit_then_sign.py
           packaging/build.sh
 
-      - uses: actions/upload-artifact@v4
+      - name: Attach to the GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          retention-days: 3
-          name: PDF-Signer-macOS
-          path: |
-            dist/PDF-Signer-*.dmg
-            dist/PDF-Signer-*.pkg
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" artifacts/* --repo "${GITHUB_REPOSITORY}" --title "PDF Signer ${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "PDF Signer $GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/PDF-Signer-*.dmg dist/PDF-Signer-*.pkg
