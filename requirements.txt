@@ -1,6 +1,9 @@
-PySide6-Essentials
-pymupdf
-pyhanko
-python-pkcs11
-pyobjc-framework-Security; sys_platform == "darwin"
-pillow
+# Pinned to the versions the app is tested with. Newer majors (e.g. PyMuPDF 2.0) change behaviour,
+# so upgrade deliberately and run the tests in tests/ before changing a pin.
+PySide6-Essentials==6.12.0
+pymupdf==1.28.2
+pyhanko==0.37.0
+pyhanko-certvalidator==0.32.1
+python-pkcs11==0.10.0
+pillow==12.3.0
+pyobjc-framework-Security==12.2.2; sys_platform == "darwin"
