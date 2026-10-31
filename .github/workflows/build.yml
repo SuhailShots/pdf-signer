@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rebuild the installers of an existing release tag (e.g. v1.7.0) and attach them; skips the tests"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -15,6 +20,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -26,9 +33,11 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.22.3
 
       - name: Test signing engine
+        if: ${{ inputs.tag == '' }}
         run: python tests/test_sign.py
 
       - name: Test Windows certificate store signing (CNG + CryptoAPI keys)
+        if: ${{ inputs.tag == '' }}
         shell: pwsh
         run: |
           # Document Signing + Email Protection usages (the default Client/Server Auth certs are ignored by the app)
@@ -42,6 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: GUI smoke test and printing
+        if: ${{ inputs.tag == '' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -87,20 +97,24 @@ jobs:
           Get-ChildItem dist
 
       - name: Attach to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --title "PDF Signer $env:GITHUB_REF_NAME" --generate-notes 2>$null
+          gh release create "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --title "PDF Signer $env:TAG" --generate-notes 2>$null
           $global:LASTEXITCODE = 0                                  # already created by the other job: fine
-          gh release upload "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem dist\PDF-Signer-Setup-*.exe, dist\PDF-Signer-*-Windows-portable.zip).FullName
+          gh release upload "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem dist\PDF-Signer-Setup-*.exe, dist\PDF-Signer-*-Windows-portable.zip).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
+    if: ${{ inputs.tag == '' }}                  # a rebuild of an old tag is only needed for Windows
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -124,7 +138,7 @@ jobs:
           packaging/build.sh
 
       - name: Attach to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
