@@ -2,6 +2,15 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.7.4 - 2026-10-31
+
+### Changed
+- A document locked by an earlier signer can now be signed. The app warns that this will make their signature show
+  as invalid and asks you to choose *Sign anyway*; before, signing was blocked outright.
+
+### Fixed
+- macOS: the first trackpad scroll no longer jerks (Qt's touch-scroll gesture is now only used on Windows).
+
 ## 1.7.3 - 2026-10-31
 
 ### Fixed

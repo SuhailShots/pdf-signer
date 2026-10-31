@@ -97,7 +97,8 @@ Validation is offline (revocation is not checked).
 - Your signature is added as an incremental update, so existing signatures stay valid.
 - Before anything is saved, every existing signature is re-checked in the new copy. If one would break,
   nothing is saved and the app explains why.
-- A document locked by an earlier signer can't be signed again; the app says who locked it.
+- A document locked by an earlier signer can still be signed: the app says who locked it and asks you to confirm
+  (*Sign anyway*). Your signature is valid, but theirs will then show as invalid, because the lock forbids later changes.
 - A prepared field can't be locked once others have signed, because that would invalidate their signatures.
 
 ## Tokens
