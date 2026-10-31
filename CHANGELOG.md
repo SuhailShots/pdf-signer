@@ -20,8 +20,9 @@ All notable changes to PDF Signer, newest first.
 ### Fixed
 - Windows: the app no longer shows "'NoneType' object has no attribute 'flush'" when it is closed.
 
-### Known issue
-- The Windows installer for this version was not built; use the macOS builds.
+### Note
+- The Windows installer and portable zip were first missing from this release (the Windows build stopped at
+  its tests) and were added afterwards, built from this version's own code. Windows users may prefer 1.7.3.
 
 ## 1.7.1 - 2026-10-31
 
@@ -32,8 +33,9 @@ All notable changes to PDF Signer, newest first.
 ### Changed
 - The Handwritten and Minimal styles now default to Alex Brush.
 
-### Known issue
-- The Windows installer for this version was not built; use the macOS builds.
+### Note
+- The Windows installer and portable zip were first missing from this release (the Windows build stopped at
+  its tests) and were added afterwards, built from this version's own code. Windows users may prefer 1.7.3.
 
 ## 1.7.0 - 2026-10-31
 
@@ -48,8 +50,9 @@ All notable changes to PDF Signer, newest first.
   choose or draw, detail toggles and date formats, colours, border, background, a faint logo or picture behind
   the text, and saved presets. Existing signatures stay valid.
 
-### Known issue
-- The Windows installer for this version was not built; use the macOS builds.
+### Note
+- The Windows installer and portable zip were first missing from this release (the Windows build stopped at
+  its tests) and were added afterwards, built from this version's own code. Windows users may prefer 1.7.3.
 
 ## 1.6.1 - 2026-10-31
 
