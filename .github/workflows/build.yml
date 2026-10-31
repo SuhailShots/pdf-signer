@@ -23,7 +23,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller pillow
+          pip install -r requirements.txt pyinstaller==6.22.3
 
       - name: Test signing engine
         run: python tests/test_sign.py
@@ -104,7 +104,7 @@ jobs:
       - name: Build app, DMG and PKG
         run: |
           python -m venv .venv
-          .venv/bin/pip install -r requirements.txt pyinstaller pillow
+          .venv/bin/pip install -r requirements.txt pyinstaller==6.22.3
           .venv/bin/python tests/test_sign.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_print.py
