@@ -2,6 +2,19 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.7.3 - 2026-10-31
+
+### Fixed
+- Windows: the installer and portable zip are built again. Since 1.7.0 the Windows build stopped at its automatic
+  tests (two of them failed on Windows only: a console-encoding problem in the gestures test and a too-strict
+  limit in the OCR test), so no Windows installer was published. Windows OCR and the new signature
+  appearance now pass their tests on Windows.
+- Includes the 1.7.2 fix for the "'NoneType' object has no attribute 'flush'" message on closing the Windows app.
+
+### Changed
+- The release workflow can rebuild the installers of an existing version, used to add the missing Windows
+  installers to 1.7.0, 1.7.1 and 1.7.2.
+
 ## 1.7.2 - 2026-10-31
 
 ### Fixed
