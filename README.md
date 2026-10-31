@@ -63,8 +63,9 @@ Not included: OCR of scanned pages (needs Tesseract), Word/Excel/PowerPoint expo
 - **Name and font:** use the name from the certificate or type another; pick a font for the name and for the
   details. Handwriting fonts already on your computer are listed, and *Add a font file…* adds any .ttf/.otf/.ttc.
 - **Picture:** choose an image of your signature or draw one with the mouse, trackpad, finger or pen.
-- **Details:** heading, date (and its format), reason, location, contact, organisation, issuer, extra lines.
-- **Look:** colours, border, background, and what appears faintly behind the text (app logo or your picture).
+- **Components:** keep, remove or add the heading, name, picture, date (and its format), reason, location, contact,
+  organisation, issuer, certificate serial number and your own extra lines.
+- **Look:** colours, border, background, and a background behind the text: none, the app logo, or a picture of your choice with adjustable strength.
 
 Your presets and pictures live in `~/Library/Application Support/PDF Signer` (macOS) or `%APPDATA%\PDF Signer`
 (Windows). The look never affects the validity of the signature.
