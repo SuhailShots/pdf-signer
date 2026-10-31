@@ -3,3 +3,4 @@ pymupdf
 pyhanko
 python-pkcs11
 pyobjc-framework-Security; sys_platform == "darwin"
+pillow

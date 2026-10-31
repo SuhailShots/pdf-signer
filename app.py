@@ -41,6 +41,10 @@ import stamp
 import theme
 import tokens
 import verify
+import editdialogs
+from docactions import DocActionsMixin
+from editor import EditorMixin, FindBar
+from workdoc import NeedsPassword, WorkDoc
 
 from version import APP_AUTHOR, APP_NAME, APP_VERSION
 
@@ -172,6 +176,8 @@ class PdfView(QGraphicsView):
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setFrameShape(QFrame.NoFrame)
         self._start = self._rubber = self._page_for_drag = None
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
         self.verticalScrollBar().valueChanged.connect(self.win.on_scroll)
 
     def page_item_at(self, pos):
@@ -181,6 +187,8 @@ class PdfView(QGraphicsView):
         return None
 
     def mousePressEvent(self, e):
+        if self.win.tool_mouse("press", e):
+            return
         if e.button() == Qt.LeftButton and self.win.sign_mode:
             sp = self.mapToScene(e.position().toPoint())
             hit = self.scene().itemAt(sp, self.transform())
@@ -197,7 +205,17 @@ class PdfView(QGraphicsView):
                 return
         super().mousePressEvent(e)
 
+    def mouseDoubleClickEvent(self, e):
+        if not self.win.tool_mouse("double", e):
+            super().mouseDoubleClickEvent(e)
+
+    def contextMenuEvent(self, e):
+        if not self.win.show_context_menu(e):
+            super().contextMenuEvent(e)
+
     def mouseMoveEvent(self, e):
+        if self.win.tool_mouse("move", e):
+            return
         if self._rubber is not None:
             cur = self._page_for_drag.mapFromScene(self.mapToScene(e.position().toPoint()))
             self._rubber.setRect(QRectF(self._start, cur).normalized()
@@ -206,6 +224,8 @@ class PdfView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if self.win.tool_mouse("release", e):
+            return
         if self._rubber is not None:
             r = self._rubber.rect()
             self.scene().removeItem(self._rubber)
@@ -229,6 +249,8 @@ class PdfView(QGraphicsView):
             super().wheelEvent(e)
 
     def keyPressEvent(self, e):
+        if self.win.view_key(e):
+            return
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.win.remove_items([i for i in self.scene().selectedItems() if isinstance(i, PlacementItem)])
         elif e.key() == Qt.Key_Escape:
@@ -348,7 +370,7 @@ class _Bridge(QObject):
 
 # ───────────────────────────── main window ─────────────────────────────
 
-class MainWindow(QMainWindow):
+class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -385,6 +407,11 @@ class MainWindow(QMainWindow):
         self.chosen_fields = set()          # names of prepared (empty) fields the user will sign
         self._just_signed = None
 
+        self._thumb_done = set()
+        self._untitled = None
+        self._interactive = (PlacementItem, sigui.SignatureOverlay, sigui.EmptyFieldOverlay)
+        self._placement_type = PlacementItem
+        self.init_editor()
         self._preview_timer = QTimer(self, singleShot=True, interval=250)
         self._preview_timer.timeout.connect(self.update_preview)
         self._build_ui()
@@ -438,7 +465,7 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._build_header())
-        root.addWidget(self._build_toolbar())
+        root.addWidget(self.build_toolbars())
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -477,65 +504,10 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._tool("info", "About PDF Signer", self.show_about))
         return h
 
-    def _build_toolbar(self):
-        bar = QWidget()
-        bar.setObjectName("Toolbar")
-        bar.setFixedHeight(46)
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(10, 0, 10, 0)
-        lay.setSpacing(4)
-
-        self.btn_thumbs = self._tool("sidebar", "Page thumbnails", checkable=True)
-        self.btn_thumbs.setChecked(True)
-        self.btn_thumbs.toggled.connect(lambda on: self.left.setVisible(on))
-        lay.addWidget(self.btn_thumbs)
-        lay.addSpacing(8)
-        self.btn_select = self._tool("pointer", "Select and move (Esc)", checkable=True, text="Select")
-        self.btn_field = self._tool("field", "Add signature field (F)", checkable=True, text="Signature field")
-        self.btn_select.clicked.connect(lambda: self.set_tool("select"))
-        self.btn_field.clicked.connect(lambda: self.set_tool("field"))
-        self.btn_select.setChecked(True)
-        lay.addWidget(self.btn_select)
-        lay.addWidget(self.btn_field)
-        self.btn_delete = self._tool("trash", "Delete selected field (⌫)", self.delete_selected)
-        lay.addWidget(self.btn_delete)
-        lay.addStretch(1)
-
-        self.btn_prev = self._tool("chev_left", "Previous page", lambda: self.go_to_page(self.current_page - 1))
-        self.page_edit = QLineEdit("0")
-        self.page_edit.setObjectName("PageEdit")
-        self.page_edit.setFixedWidth(42)
-        self.page_edit.setAlignment(Qt.AlignCenter)
-        self.page_edit.returnPressed.connect(self._page_entered)
-        self.page_total = label("/ 0", "Muted")
-        self.btn_next = self._tool("chev_right", "Next page", lambda: self.go_to_page(self.current_page + 1))
-        for w in (self.btn_prev, self.page_edit, self.page_total, self.btn_next):
-            lay.addWidget(w)
-        lay.addSpacing(14)
-        self.btn_zoom_out = self._tool("zoom_out", "Zoom out (⌘−)", lambda: self.set_zoom(self.zoom / 1.2))
-        self.zoom_box = QComboBox()
-        self.zoom_box.setObjectName("ZoomBox")
-        self.zoom_box.setEditable(True)
-        self.zoom_box.setFixedWidth(108)
-        self.zoom_box.addItems([f"{z}%" for z in ZOOM_PRESETS] + ["Fit width", "Fit page"])
-        self.zoom_box.activated.connect(lambda i: self._zoom_entered(self.zoom_box.itemText(i)))
-        self.zoom_box.lineEdit().returnPressed.connect(lambda: self._zoom_entered(self.zoom_box.currentText()))
-        self.btn_zoom_in = self._tool("zoom_in", "Zoom in (⌘+)", lambda: self.set_zoom(self.zoom * 1.2))
-        self.btn_fit_w = self._tool("fit_width", "Fit width", self.fit_width)
-        self.btn_fit_p = self._tool("fit_page", "Fit page", self.fit_page)
-        for w in (self.btn_zoom_out, self.zoom_box, self.btn_zoom_in, self.btn_fit_w, self.btn_fit_p):
-            lay.addWidget(w)
-        lay.addStretch(1)
-        self.btn_panel = self._tool("panel", "Signing panel", checkable=True)
-        self.btn_panel.setChecked(True)
-        self.btn_panel.toggled.connect(lambda on: self.right.setVisible(on))
-        lay.addWidget(self.btn_panel)
-        return bar
-
     def _build_left(self):
         self.left = QWidget()
         self.left.setObjectName("LeftPanel")
-        self.left.setFixedWidth(232)
+        self.left.setFixedWidth(250)
         lay = QVBoxLayout(self.left)
         lay.setContentsMargins(10, 12, 10, 10)
         lay.setSpacing(10)
@@ -544,16 +516,24 @@ class MainWindow(QMainWindow):
         sl = QHBoxLayout(seg)
         sl.setContentsMargins(3, 3, 3, 3)
         sl.setSpacing(2)
-        self.seg_pages = QPushButton("Pages")
-        self.seg_sigs = QPushButton("Signatures")
-        for i, b in enumerate((self.seg_pages, self.seg_sigs)):
-            b.setObjectName("Seg")
+        self.seg_buttons = []
+        for i, (name, icon) in enumerate((("Pages", "organize"), ("Bookmarks", "bookmark"),
+                                          ("Comments", "comment"), ("Signatures", "shield"))):
+            b = QToolButton()
+            b.setObjectName("SegIcon")
             b.setCheckable(True)
+            b.setToolTip(name)
+            b.setIconSize(QSize(18, 18))
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, i=i: self.show_left_tab(i))
+            self._icon_targets.append((b, icon, "icon"))
             sl.addWidget(b, 1)
+            self.seg_buttons.append(b)
+        self.seg_pages, self.seg_marks, self.seg_comments, self.seg_sigs = self.seg_buttons
         self.seg_pages.setChecked(True)
         lay.addWidget(seg)
+        self.left_title = label("PAGES", "PanelHeading")
+        lay.addWidget(self.left_title)
         self.left_stack = QStackedWidget()
 
         self.thumbs = QListWidget()
@@ -566,9 +546,14 @@ class MainWindow(QMainWindow):
         self.thumbs.setIconSize(QSize(150, 190))
         self.thumbs.setSpacing(4)
         self.thumbs.setUniformItemSizes(True)
+        self.thumbs.setSelectionMode(QListWidget.ExtendedSelection)
         self.thumbs.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.thumbs.itemClicked.connect(lambda it: self.go_to_page(self.thumbs.row(it)))
+        self.thumbs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.thumbs.customContextMenuRequested.connect(self.thumbs_menu)
         self.left_stack.addWidget(self.thumbs)
+        self.left_stack.addWidget(self.build_bookmarks_panel())
+        self.left_stack.addWidget(self.build_comments_panel())
 
         sigs = QWidget()
         sv = QVBoxLayout(sigs)
@@ -593,8 +578,9 @@ class MainWindow(QMainWindow):
 
     def show_left_tab(self, i):
         self.left_stack.setCurrentIndex(i)
-        self.seg_pages.setChecked(i == 0)
-        self.seg_sigs.setChecked(i == 1)
+        for n, b in enumerate(self.seg_buttons):
+            b.setChecked(n == i)
+        self.left_title.setText(("PAGES", "BOOKMARKS", "COMMENTS", "SIGNATURES")[i])
         if not self.left.isVisible():
             self.btn_thumbs.setChecked(True)
 
@@ -625,6 +611,12 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.banner_close)
         self.banner.hide()
         v.addWidget(self.banner)
+        self.find_bar = FindBar()
+        self.find_bar.hide()
+        self.find_bar.changed.connect(self.start_find)
+        self.find_bar.step.connect(self.find_step)
+        self.find_bar.closed.connect(self.hide_find)
+        v.addWidget(self.find_bar)
         self.view = PdfView(self)
         v.addWidget(self.view, 1)
         self.stack.addWidget(docw)
@@ -783,52 +775,7 @@ class MainWindow(QMainWindow):
         return self.right
 
     def _build_menus(self):
-        mb = self.menuBar()
-
-        def add(menu, text, slot, shortcut=None, checkable=False):
-            a = QAction(text, self)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            a.setCheckable(checkable)
-            a.triggered.connect(slot)
-            menu.addAction(a)
-            return a
-
-        f = mb.addMenu("File")
-        add(f, "Open…", self.open_dialog, QKeySequence.Open)
-        self.recent_menu = f.addMenu("Open Recent")
-        f.addSeparator()
-        f.addSeparator()
-        self.act_page_setup = add(f, "Page Setup…", self.page_setup, "Ctrl+Shift+P")
-        self.act_print = add(f, "Print…", self.print_dialog, QKeySequence.Print)
-        f.addSeparator()
-        self.act_close = add(f, "Close Document", self.close_document, QKeySequence.Close)
-        self.act_reveal = add(f, f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "Ctrl+Shift+R")
-        v = mb.addMenu("View")
-        add(v, "Zoom In", lambda: self.set_zoom(self.zoom * 1.2), QKeySequence.ZoomIn)
-        add(v, "Zoom Out", lambda: self.set_zoom(self.zoom / 1.2), QKeySequence.ZoomOut)
-        add(v, "Actual Size", lambda: self.set_zoom(1.0), "Ctrl+0")
-        add(v, "Fit Width", self.fit_width, "Ctrl+1")
-        add(v, "Fit Page", self.fit_page, "Ctrl+2")
-        v.addSeparator()
-        add(v, "Page Thumbnails", lambda: self.btn_thumbs.toggle(), "Ctrl+Alt+1")
-        add(v, "Signing Panel", lambda: self.btn_panel.toggle(), "Ctrl+Alt+2")
-        sg = mb.addMenu("Sign")
-        add(sg, "Add Signature Field", lambda: self.set_tool("field"), "F")
-        add(sg, "Select Tool", lambda: self.set_tool("select"), "V")
-        add(sg, "Delete Selected Field", self.delete_selected)
-        add(sg, "Remove All Fields", self.clear_placements)
-        sg.addSeparator()
-        add(sg, "Sign Document…", self.sign, "Ctrl+Return")
-        sg.addSeparator()
-        add(sg, "Refresh Certificates", lambda: self.refresh_identities(manual=True), "Ctrl+R")
-        add(sg, "Add Token Driver…", self.add_driver)
-        h = mb.addMenu("Help")
-        about = QAction(f"About {APP_NAME}", self)
-        about.setMenuRole(QAction.AboutRole)
-        about.triggered.connect(self.show_about)
-        h.addAction(about)
-        self._rebuild_recent()
+        self.build_menus()
 
     # ---------- theme ----------
     def apply_theme(self):
@@ -845,6 +792,8 @@ class MainWindow(QMainWindow):
         self.view.setBackgroundBrush(QBrush(QColor(t["canvas"])))
         self._rebuild_recent()
         self._update_banner_icon()
+        self.find_bar.restyle()
+        self._refresh_style_controls()
         self._refresh_cert_ui()
         if self.doc:
             self.rebuild()
@@ -997,25 +946,40 @@ class MainWindow(QMainWindow):
         if p:
             self.open_pdf(p)
 
-    def open_pdf(self, path, banner=True):
-        try:
-            doc = pymupdf.open(path)
-            if doc.needs_pass:
-                raise RuntimeError("This PDF is password-protected, which isn't supported yet.")
-        except Exception as ex:
-            QMessageBox.critical(self, "Couldn't open the file", str(ex))
+    def open_pdf(self, path, banner=True, confirm=True):
+        """Open a PDF into a private working copy. confirm=False skips the unsaved-changes question."""
+        if confirm and not self.confirm_discard():
             return
-        if self.doc:
-            self.doc.close()
-        self.doc, self.path = doc, path
-        self.renderer.set_document(path)
+        pw, work = None, None
+        while work is None:
+            try:
+                work = WorkDoc(path, pw)
+            except NeedsPassword:
+                pw = editdialogs.ask_password(self, os.path.basename(path), retry=pw is not None)
+                if pw is None:
+                    return
+            except Exception as ex:
+                QMessageBox.critical(self, "Couldn't open the file", str(ex))
+                return
+        self._discard_work()
+        self.work, self.doc, self.path = work, work.doc, path
+        self.renderer.set_document(work.path)
         self.view.resetTransform()
         self._zoom_timer.stop()
         self.pending = {}
         self.page_items = []
+        self._sel_items, self._find_items, self._form_items = [], [], []
+        self._annot_item = self._rubber = None
+        self.selection.clear()
+        self.sel_annot = None
+        self._texts.clear()
+        self._page_links.clear()
+        self._page_widgets.clear()
+        self._find_hits, self._find_cur = [], -1
+        self._warned_signatures = False
+        self._untitled = None
+        self.find_bar.hide()
         self.current_page = 0
-        self.setWindowTitle(f"{os.path.basename(path)} — {APP_NAME}")
-        self.doc_title.setText(os.path.basename(path))
         self.stack.setCurrentIndex(1)
         self._add_recent(path)
         self.banner.hide()
@@ -1026,24 +990,39 @@ class MainWindow(QMainWindow):
         self.doc_info = verify.DocInfo()
         self.chosen_fields = set()
         self.lock_box.setChecked(False)
+        self.set_tool("select")
         self._refresh_sig_list()
+        self.refresh_side_panels()
+        self._update_title()
         QTimer.singleShot(300, self.validate_signatures)    # after the first page is on screen
         self.update_state()
 
+    def _discard_work(self):
+        if self.work is not None:
+            self.work.close()
+            self.work = None
+
     def close_document(self):
-        if not self.doc:
+        if not self.doc or not self.confirm_discard():
             return
-        self.doc.close()
+        self._discard_work()
         self.doc = self.path = None
         self.renderer.set_document(None)
         self.page_items = []
         self.pending = {}
         self.view.scene().clear()
+        self._sel_items, self._find_items, self._form_items = [], [], []
+        self._annot_item = self._rubber = None
+        self.selection.clear()
+        self.sel_annot = None
+        self._texts.clear()
+        self.find_bar.hide()
         self.thumbs.clear()
         self.sig_infos = []
         self.doc_info = verify.DocInfo()
         self.chosen_fields = set()
         self._refresh_sig_list()
+        self.refresh_side_panels()
         self.banner.hide()
         self.stack.setCurrentIndex(0)
         self.doc_title.setText("No document open")
@@ -1054,24 +1033,28 @@ class MainWindow(QMainWindow):
     # ---------- existing signatures ----------
     def validate_signatures(self):
         """Check every signature in the open PDF in the background."""
-        if not self.path:
+        if not self.work:
             return
-        path = self.path
+        path = self.work.path
         self.validate_btn.setText("Validating…")
+
+        version = self.work.version
 
         def work():
             try:
                 infos = verify.analyse_document(path)
             except Exception:
                 infos = verify.DocInfo()
+            infos.version = version
             self._bridge.validated.emit(path, infos)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _validated(self, path, info):
         self.validate_btn.setText("Validate all")
-        if path != self.path:
+        if not self.work or path != self.work.path:
             return
+        self._validated_version = getattr(info, "version", None)
         self.doc_info = info
         self.sig_infos = info.signatures
         self.chosen_fields &= {f.name for f in info.empty_fields}
@@ -1109,7 +1092,7 @@ class MainWindow(QMainWindow):
             self.show_banner(kind, text + field_note, "Go to field", lambda: self.go_to_field(empty[0]),
                              "chev_right")
         else:
-            self.show_banner(kind, text, "Signature panel", lambda: self.show_left_tab(1), "list")
+            self.show_banner(kind, text, "Signature panel", lambda: self.show_left_tab(3), "list")
 
     def _add_overlays(self):
         for it in self.view.scene().items():
@@ -1166,7 +1149,7 @@ class MainWindow(QMainWindow):
                 w.hide()
                 w.deleteLater()
         t = T()
-        self.seg_sigs.setText(f"Signatures ({len(self.sig_infos)})" if self.sig_infos else "Signatures")
+        self.seg_sigs.setToolTip(f"Signatures ({len(self.sig_infos)})" if self.sig_infos else "Signatures")
         if not self.sig_infos:
             lay.insertWidget(0, label("This document has no digital signatures." if self.doc
                                       else "Open a PDF to see its signatures.", "Small", wrap=True))
@@ -1339,6 +1322,8 @@ class MainWindow(QMainWindow):
         t = T()
         sc = self.view.scene()
         sc.clear()
+        self._sel_items, self._find_items, self._form_items = [], [], []    # the scene just deleted them
+        self._annot_item = self._rubber = None
         self.page_items = []
         self._page_tops = []
         self._loaded = set(old_pixmaps)
@@ -1374,6 +1359,9 @@ class MainWindow(QMainWindow):
                     self._make_item(self.page_items[pi], QRectF(
                         rc.x0 * self.zoom, rc.y0 * self.zoom, rc.width * self.zoom, rc.height * self.zoom))
         self._add_overlays()
+        self.refresh_selection_items()
+        self.refresh_find_items()
+        self.add_form_overlays()
         QTimer.singleShot(0, self.render_visible)
         self.placements_changed()
 
@@ -1433,6 +1421,7 @@ class MainWindow(QMainWindow):
             ic = QIcon(canvas)
             ic.addPixmap(canvas, QIcon.Selected)   # no selection tint over the page
             self.thumbs.item(index).setIcon(ic)
+            self._thumb_done.add(index)
 
     def on_scroll(self, *_):
         self.render_visible()
@@ -1472,32 +1461,29 @@ class MainWindow(QMainWindow):
 
     def _build_thumbs(self):
         self._thumb_gen += 1
+        self._thumb_done = set()
         self.renderer.cancel("thumb")
         self.thumbs.clear()
         box = self.thumbs.iconSize()
         blank = QPixmap(box)
         blank.fill(Qt.transparent)
-        dpr = self.devicePixelRatioF()
         for i in range(len(self.doc)):
             self.thumbs.addItem(QListWidgetItem(blank, str(i + 1)))
-            r = self.doc[i].rect
-            self.renderer.request(self._thumb_gen, "thumb", i,
-                                  min(box.width() / r.width, box.height() / r.height) * dpr)
+        self.request_thumbs(range(len(self.doc)))
         self._sync_page_ui()
 
-    # ---------- signature fields ----------
-    def set_tool(self, tool):
-        self.sign_mode = tool == "field" and self.doc is not None
-        self.btn_field.setChecked(self.sign_mode)
-        self.btn_select.setChecked(not self.sign_mode)
-        self.add_field_btn.setCheckable(True)
-        self.add_field_btn.setChecked(self.sign_mode)
-        self.view.viewport().setCursor(Qt.CrossCursor if self.sign_mode else Qt.ArrowCursor)
-        if self.sign_mode:
-            self.statusBar().showMessage("Click or drag on a page to place a signature field. Press Esc when done.")
-        else:
-            self.statusBar().clearMessage()
+    def request_thumbs(self, pages):
+        """Queue thumbnail renders for the given pages."""
+        box = self.thumbs.iconSize()
+        dpr = self.devicePixelRatioF()
+        for i in dict.fromkeys(pages):
+            if i < len(self.doc):
+                r = self.doc[i].rect
+                self._thumb_done.discard(i)
+                self.renderer.request(self._thumb_gen, "thumb", i,
+                                      min(box.width() / r.width, box.height() / r.height) * dpr)
 
+    # ---------- signature fields ----------
     def _make_item(self, page_item, rect):
         it = PlacementItem(rect.width(), rect.height(), page_item, self)
         it.setPos(rect.topLeft())
@@ -1518,9 +1504,6 @@ class MainWindow(QMainWindow):
             it.setParentItem(None)
             self.view.scene().removeItem(it)
         self.placements_changed()
-
-    def delete_selected(self):
-        self.remove_items([i for i in self.view.scene().selectedItems() if isinstance(i, PlacementItem)])
 
     def clear_placements(self):
         self.remove_items(self._placement_items())
@@ -1653,6 +1636,7 @@ class MainWindow(QMainWindow):
             hint = f"{n_fields} signature{'s' if n_fields > 1 else ''} · {certstore.SIGN_PROMPT}"
         self.sign_hint.setText(hint)
         self._sync_page_ui()
+        self.editor_update_state()
 
     # ---------- signing ----------
     def sign(self):
@@ -1664,6 +1648,12 @@ class MainWindow(QMainWindow):
         if not placements:
             self.set_tool("field")
             return
+        if getattr(self, "_validated_version", None) != self.work.version:
+            # the background check hasn't caught up with the latest state: look at the file itself now
+            info = verify.analyse_document(self.work.path)
+            info.version = self.work.version
+            self._validated_version = info.version
+            self.doc_info, self.sig_infos = info, info.signatures
         if self.doc_info.locked:
             return QMessageBox.warning(self, "Document is locked",
                                        f"{self.doc_info.locked_by} locked this document when signing. Adding "
@@ -1701,7 +1691,7 @@ class MainWindow(QMainWindow):
         s.setValue("location", self.location.text())
         s.setValue("contact", self.contact.text())
         meta = (placements, self.reason.text(), self.location.text(), self.contact.text(), lock)
-        src = self.path
+        src = self.work.path            # includes any edits made in this session
         before = list(self.sig_infos) if self.doc_info is not None else None
         has_unchosen = len(self.doc_info.empty_fields) > len(self._chosen_empty_fields())
         self._signing = True
@@ -1712,7 +1702,7 @@ class MainWindow(QMainWindow):
         def work():
             tmp = dst + ".signing-tmp"
             try:
-                existing = before if before is not None else verify.analyse(src)
+                existing = before or verify.analyse(src)
                 if isinstance(ident, tokens.TokenIdentity):
                     with ident.signer(pin) as signer:
                         signing.sign_pdf(src, tmp, signer, *meta)
@@ -1745,7 +1735,7 @@ class MainWindow(QMainWindow):
     def _signed(self, dst, name):
         self._sign_done()
         self._just_signed = (dst, name)
-        self.open_pdf(dst, banner=False)
+        self.open_pdf(dst, banner=False, confirm=False)
         self.show_banner("success", f"<b>Signed by {name}.</b> Checking the signature…")
 
     def _sign_failed(self, msg):
@@ -1798,6 +1788,11 @@ class MainWindow(QMainWindow):
                                     "Please wait until the document has been signed and saved.")
             e.ignore()
             return
+        if not self.confirm_discard():
+            e.ignore()
+            return
+        self._discard_work()
+        self.doc = None                      # nothing may touch the closed document from a late timer
         QSettings().sync()
         super().closeEvent(e)
 

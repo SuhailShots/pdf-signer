@@ -172,6 +172,11 @@ def _analyse_one(i, emb, total, widgets):
     elif st.coverage == SignatureCoverageLevel.ENTIRE_REVISION and st.docmdp_ok is not False:
         integrity = (UNKNOWN, "The document was changed after signing in ways that may not be permitted. "
                               "Compare it with the signed version.")
+    elif st.coverage == SignatureCoverageLevel.ENTIRE_REVISION and not _restricts_changes(emb):
+        # The signed bytes are untouched (crypto_ok) and this signature sets no limits on later changes, but
+        # the analyser can't classify what was added (e.g. comments written by another editor).
+        integrity = (UNKNOWN, "The document has been modified since it was signed. The signature itself is intact "
+                              "and it doesn't restrict changes; open the signed version to compare.")
     else:
         integrity = (INVALID, "Changes were made to the document that this signature does not allow.")
 
@@ -238,6 +243,18 @@ def _analyse_one(i, emb, total, widgets):
                             "adbe.pkcs7.sha1": "PKCS#7 SHA-1"}.get(sub, sub or "—")),
     ]
     return info
+
+
+def _restricts_changes(emb):
+    """Does the signer's signature forbid later changes (certification level, or a lock)?"""
+    try:
+        if emb.docmdp_level is not None:
+            return True
+        if emb.fieldmdp is not None:
+            return True
+        return "/Lock" in emb.sig_field
+    except Exception:
+        return True                         # when unsure, be strict
 
 
 def summary(infos):
