@@ -49,7 +49,7 @@ TOOLS = {
     "link": ("link", "Add a link: drag over the area"),
     "snapshot": ("snapshot", "Snapshot: copy an area as a picture"),
     "formfield": ("form", "Add a form field"),
-    "field": ("field", "Add a signature field (F)"),
+    "field": ("field", "Place a signature field (F)"),
 }
 MARKUP_TOOLS = {"highlight", "underline", "strikeout", "squiggly"}
 TEXT_TOOLS = {"select", "edittext"} | MARKUP_TOOLS
@@ -107,6 +107,7 @@ class FindBar(QFrame):
         for b, name in ((self.prev, "chev_up"), (self.next, "chev_down"), (self.close_btn, "close")):
             b.setCursor(Qt.PointingHandCursor)
             b.setIcon(icons.icon(name, theme.tokens()["icon"], size=18))
+        self.close_btn.setToolTip("Close find (Esc)")
         self.prev.setToolTip("Previous match (⇧⌘G)")
         self.next.setToolTip("Next match (⌘G)")
         for w in (self.edit, self.prev, self.next, self.case, self.count):
@@ -193,7 +194,21 @@ class EditorMixin:
         v.setSpacing(0)
         v.addWidget(self._nav_bar())
         v.addWidget(self._tool_bar())
+        v.addWidget(self._format_bar())
         return box
+
+    def _format_bar(self):
+        """A strip under the tools with the text controls; it is only there while text is being worked on, so the
+        tool row never runs out of room."""
+        self.fmt_bar = QWidget()
+        self.fmt_bar.setObjectName("Toolbar")
+        self.fmt_bar.setFixedHeight(48)
+        lay = QHBoxLayout(self.fmt_bar)
+        lay.setContentsMargins(10, 0, 10, 0)
+        lay.addWidget(self.build_format_group())
+        lay.addStretch(1)
+        self.fmt_bar.hide()
+        return self.fmt_bar
 
     def _nav_bar(self):
         from PySide6.QtWidgets import QComboBox
@@ -212,7 +227,9 @@ class EditorMixin:
         self.btn_undo = self._tool("undo", "Undo (⌘Z)", self.undo)
         self.btn_redo = self._tool("redo", "Redo (⇧⌘Z)", self.redo)
         self.btn_find = self._tool("search", "Find (⌘F)", self.show_find)
-        for b in (self.btn_save, self.btn_undo, self.btn_redo, self.btn_find):
+        self.btn_find.setParent(bar)                  # Find lives on the left rail; ⌘F still works
+        self.btn_find.hide()
+        for b in (self.btn_save, self.btn_undo, self.btn_redo):
             lay.addWidget(b)
         lay.addStretch(1)
         self.btn_prev = self._tool("chev_left", "Previous page", lambda: self.go_to_page(self.current_page - 1))
@@ -300,7 +317,7 @@ class EditorMixin:
         for t in ("redact", "image", "link", "snapshot"):
             lay.addWidget(tool_btn(t))
         sep()
-        self.btn_field = tool_btn("field", "Signature field")
+        self.btn_field = tool_btn("field", "Place signature")
         lay.addWidget(self.btn_field)
         self.btn_delete = self._tool("trash", "Delete the selected comment or field (⌫)", self.delete_selected)
         lay.addWidget(self.btn_delete)
@@ -341,7 +358,6 @@ class EditorMixin:
         self.size_spin.setToolTip("Text size")
         self.size_spin.valueChanged.connect(lambda v: self._set_style("font_size", v, "annot/fontsize"))
         self.style_labels = {"opacity": QLabel("Opacity")}
-        sl.addWidget(self.build_format_group())            # font, size, bold/italic/underline, colour, alignment
         for w in (self.color_btn, self.width_spin, self.size_spin, self.style_labels["opacity"], self.opacity):
             sl.addWidget(w)
         lay.addWidget(self.style_box)

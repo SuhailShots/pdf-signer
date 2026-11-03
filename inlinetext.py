@@ -65,6 +65,7 @@ class InlineEdit(QTextEdit):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setAcceptRichText(False)               # pasted text takes the formatting at the cursor
+        self.setAccessibleName("Text being typed on the page")
         self.setLineWrapMode(QTextEdit.WidgetWidth)
         self.document().documentLayout().documentSizeChanged.connect(self.grow)
 
@@ -98,8 +99,9 @@ class InlineTextMixin:
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         self.fmt_font = QComboBox()
-        self.fmt_font.setFixedWidth(190)
+        self.fmt_font.setFixedWidth(230)
         self.fmt_font.setMaxVisibleItems(18)
+        self.fmt_font.setFixedHeight(34)
         self.fmt_font.setToolTip("Font: any font installed on this computer")
         populate_fonts(self.fmt_font)
         select_font(self.fmt_font, self.fmt["family"])
@@ -107,6 +109,7 @@ class InlineTextMixin:
         self.fmt_size = QComboBox()
         self.fmt_size.setEditable(True)
         self.fmt_size.setFixedWidth(64)
+        self.fmt_size.setFixedHeight(34)
         self.fmt_size.setToolTip("Text size (pt)")
         for v in SIZES:
             self.fmt_size.addItem(str(v))
@@ -119,7 +122,7 @@ class InlineTextMixin:
             b.setText(text)
             b.setToolTip(tip)
             b.setCheckable(True)
-            b.setFixedSize(28, 28)
+            b.setFixedSize(36, 36)                       # comfortable for touch as well as the mouse
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(style)
             return b
@@ -133,7 +136,7 @@ class InlineTextMixin:
         self.fmt_color = QToolButton()
         self.fmt_color.setToolTip("Text colour")
         self.fmt_color.setPopupMode(QToolButton.InstantPopup)
-        self.fmt_color.setFixedSize(38, 28)
+        self.fmt_color.setFixedSize(46, 36)
         cm = QMenu(self.fmt_color)
         for name, hexv in TEXT_PALETTE:
             cm.addAction(_swatch(hexv), name).triggered.connect(lambda _=False, h=hexv: self.fmt_apply(color=h))
@@ -141,8 +144,10 @@ class InlineTextMixin:
         cm.addAction("More colours…").triggered.connect(self._fmt_more_colors)
         self.fmt_color.setMenu(cm)
         self.fmt_aligns = {}
-        for key, sym, tip in ALIGN_BUTTONS:
-            b = tbtn(sym, tip)
+        for key, _sym, tip in ALIGN_BUTTONS:
+            b = tbtn("", tip)
+            b.setIconSize(QSize(20, 20))
+            self._icon_targets.append((b, f"align_{key}", "icon"))
             b.clicked.connect(lambda _=False, k=key: self.fmt_apply(align=k))
             self.fmt_aligns[key] = b
         for w in (self.fmt_font, self.fmt_size, self.fmt_bold, self.fmt_italic, self.fmt_under, self.fmt_color,
@@ -150,7 +155,6 @@ class InlineTextMixin:
             lay.addWidget(w)
         self.fmt_group = box
         self._fmt_show(self.fmt)
-        box.setVisible(False)
         return box
 
     def _fmt_more_colors(self):
@@ -172,8 +176,8 @@ class InlineTextMixin:
         return self.tool in ("text", "edittext") or self._inline is not None or sel_text
 
     def fmt_update_visibility(self):
-        if hasattr(self, "fmt_group"):
-            self.fmt_group.setVisible(self.fmt_visible())
+        if hasattr(self, "fmt_bar"):
+            self.fmt_bar.setVisible(self.fmt_visible())
 
     # ───────────────────────────── applying formatting ─────────────────────────────
     def fmt_apply(self, **kw):

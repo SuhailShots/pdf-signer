@@ -38,13 +38,15 @@ def ok(n):
 
 pump()
 assert w.rail.isVisible() and not w.left.isVisible() and not w.right.isVisible()
-assert w.rail_sign.toolTip() and all(b.toolTip() for b in w.rail_tabs + [w.rail_find, w.rail_print, w.rail_open])
+assert w.rail_sign.toolTip() and all(b.toolTip() for b in w.rail_tabs + [w.rail_find])
+assert not hasattr(w, "rail_print") and not hasattr(w, "rail_open"), "Open and Print live in the header only"
 ok("starts with only the icon rail; every icon has a tooltip")
-assert w.rail_sign.isEnabled() and not any(b.isEnabled() for b in w.rail_doc_buttons)
+assert not any(b.isEnabled() for b in w.rail_doc_buttons), "with no file open only Open a PDF should invite a click"
 w.open_pdf(os.path.join(TMP, "x.pdf"))
 pump(30)
 assert all(b.isEnabled() for b in w.rail_doc_buttons)
-ok("document icons wake up when a file is open")
+assert w.rail_sign.isEnabled()
+ok("document icons, including Sign, wake up when a file is open")
 
 for i in range(4):
     w.rail_tabs[i].click()

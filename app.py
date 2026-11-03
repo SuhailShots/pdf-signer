@@ -455,6 +455,8 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self._preview_timer = QTimer(self, singleShot=True, interval=250)
         self._preview_timer.timeout.connect(self.update_preview)
         self._build_ui()
+        self.name_controls()
+        QTimer.singleShot(0, lambda: self.centralWidget().setFocus())     # no focus ring on the first button at launch
         self._build_menus()
         self.apply_theme()
         try:
@@ -477,6 +479,8 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         b.setCheckable(checkable)
         b.setIconSize(QSize(20, 20))
         b.setCursor(Qt.PointingHandCursor)
+        if not text:
+            b.setMinimumSize(34, 34)
         if text:
             b.setText(text)
             b.setObjectName("TextTool")
@@ -545,14 +549,13 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         lay.addWidget(self.header_print)
         self.header_sign = self._button("Sign document", "pen", primary=True, slot=self.sign)
         lay.addWidget(self.header_sign)
-        lay.addWidget(self._tool("info", "About PDF Signer", self.show_about))
         return h
 
     def _build_rail(self):
         """The slim icon bar on the left: signing, the side panels and a few everyday actions."""
         self.rail = QWidget()
         self.rail.setObjectName("Rail")
-        self.rail.setFixedWidth(76)
+        self.rail.setFixedWidth(84)
         lay = QVBoxLayout(self.rail)
         lay.setContentsMargins(8, 10, 8, 10)
         lay.setSpacing(4)
@@ -564,7 +567,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
             b.setText(text)
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setCheckable(checkable)
-            b.setFixedSize(64, 56)
+            b.setFixedSize(72, 56)
             b.setIconSize(QSize(22, 22))
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(slot)
@@ -580,18 +583,17 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
             lay.addWidget(f)
             lay.addSpacing(4)
 
-        self.rail_sign = rb("pen", "Add signature: open the signing panel", self._rail_sign, True, "RailSign", "Sign")
+        self.rail_sign = rb("pen", "Sign: place a signature field and sign (opens the signing panel)", self._rail_sign,
+                            True, "RailSign", "Sign")
         sep()
         names = ("Pages: thumbnails of every page", "Bookmarks", "Comments and markup", "Signatures in this document")
         labels = ("Pages", "Bookmarks", "Comments", "Signatures")
         self.rail_tabs = [rb(icon, tip, lambda _=False, i=i: self._rail_tab(i), True, text=labels[i])
-                          for i, (icon, tip) in enumerate(zip(("organize", "bookmark", "comment", "shield"), names))]
+                          for i, (icon, tip) in enumerate(zip(("organize", "bookmark", "comment", "sigcheck"), names))]
         sep()
-        self.rail_find = rb("search", "Find (\u2318F)", self.show_find, text="Find")
+        self.rail_find = rb("search", "Find in the document (\u2318F)", self.show_find, text="Find")
         lay.addStretch(1)
-        self.rail_print = rb("print", "Print", self.print_dialog, text="Print")
-        self.rail_open = rb("open", "Open a PDF (\u2318O)", self.open_dialog, text="Open")
-        self.rail_doc_buttons = self.rail_tabs + [self.rail_find, self.rail_print]
+        self.rail_doc_buttons = self.rail_tabs + [self.rail_find, self.rail_sign]
         return self.rail
 
     def _rail_sign(self):
@@ -615,7 +617,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
     def _build_left(self):
         self.left = QWidget()
         self.left.setObjectName("LeftPanel")
-        self.left.setFixedWidth(250)
+        self.left.setFixedWidth(272)
         lay = QVBoxLayout(self.left)
         lay.setContentsMargins(10, 12, 10, 10)
         lay.setSpacing(10)
@@ -639,6 +641,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
             self.seg_buttons.append(b)
         self.seg_pages, self.seg_marks, self.seg_comments, self.seg_sigs = self.seg_buttons
         self.seg_pages.setChecked(True)
+        seg.hide()                              # the rail on the left already switches between these lists
         lay.addWidget(seg)
         self.left_title = label("PAGES", "PanelHeading")
         lay.addWidget(self.left_title)
@@ -711,6 +714,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self.banner_text.setTextFormat(Qt.RichText)
         self.banner_action = QPushButton()
         self.banner_action.setCursor(Qt.PointingHandCursor)
+        self.banner_action.setAccessibleName("Message action")
         self.banner_action.clicked.connect(lambda: self._banner_slot and self._banner_slot())
         self._banner_slot = None
         self.banner_close = self._tool("close", "Dismiss", lambda: self.banner.hide())
@@ -778,7 +782,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
     def _build_right(self):
         self.right = QWidget()
         self.right.setObjectName("RightPanel")
-        self.right.setFixedWidth(340)
+        self.right.setFixedWidth(360)
         outer = QVBoxLayout(self.right)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -804,7 +808,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         c1 = Card(1, "Place signature")
         c1.add(label("Click or drag on the page where the signature should appear. "
                      "Drag a field to move it; use its corner to resize.", "Small", wrap=True))
-        self.add_field_btn = self._button("Add signature field", "plus", slot=lambda: self.set_tool("field"))
+        self.add_field_btn = self._button("Place signature field", "plus", slot=lambda: self.set_tool("field"))
         c1.add(self.add_field_btn)
         self.fields_box = QVBoxLayout()
         self.fields_box.setContentsMargins(0, 0, 0, 0)
@@ -820,6 +824,11 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         c2.header.addWidget(self.cert_chip)
         self.combo = QComboBox()
         self.combo.setMinimumHeight(34)
+        self.combo.setPlaceholderText("Looking for your token…")      # shown only while the list is empty
+        self.combo.model().rowsInserted.connect(lambda *_: (self.combo.setPlaceholderText(""),
+                                                            self.combo.currentIndex() < 0 and self.combo.setCurrentIndex(0)))
+        self.combo.model().rowsRemoved.connect(
+            lambda *_: self.combo.count() == 0 and self.combo.setPlaceholderText("Looking for your token…"))
         self.combo.currentIndexChanged.connect(self._cert_changed)
         c2.add(self.combo)
         self.cert_details = label("", "Small", wrap=True)
@@ -859,21 +868,22 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
                      "always stay valid.", "Small", wrap=True))
         lay.addWidget(c3)
 
-        # preview
-        lay.addWidget(label("APPEARANCE", "PanelHeading"))
+        # 4 - the look of the visible signature
+        c4 = Card(4, "Look of the signature")
         self.preview = QLabel()
         self.preview.setObjectName("Preview")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setFixedHeight(112)
-        lay.addWidget(self.preview)
+        c4.add(self.preview)
         self.style_box = QComboBox()
-        self.style_box.setMinimumHeight(32)
+        self.style_box.setMinimumHeight(34)
         self.style_box.activated.connect(self._pick_appearance)
         customize = QPushButton("Customize appearance…")
         customize.setToolTip("Style, name, font, picture and details of the visible signature")
         customize.clicked.connect(self.customize_appearance)
-        lay.addWidget(self.style_box)
-        lay.addWidget(customize)
+        c4.add(self.style_box)
+        c4.add(customize)
+        lay.addWidget(c4)
         self._fill_style_box()
         lay.addStretch(1)
         scroll.setWidget(inner)
@@ -898,6 +908,23 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self.build_menus()
 
     # ---------- theme ----------
+    def name_controls(self):
+        """Give every control a name a screen reader can say (icon-only buttons use their tooltip)."""
+        from PySide6.QtWidgets import QAbstractButton
+        for w in self.findChildren(QWidget):
+            if w.accessibleName():
+                continue
+            if isinstance(w, QAbstractButton):
+                name = (w.text() or w.toolTip() or "").replace("&", "").strip()
+            elif isinstance(w, QComboBox):
+                name = w.toolTip() or w.placeholderText() or ""
+            elif isinstance(w, QLineEdit):
+                name = w.toolTip() or w.placeholderText() or ""
+            else:
+                continue
+            if name:
+                w.setAccessibleName(name)
+
     def apply_theme(self):
         t = T()
         app = QApplication.instance()
@@ -1075,7 +1102,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
     def update_preview(self):
         if not hasattr(self, "preview"):
             return
-        w, h = 300, 100
+        w, h = 285, 95
         data = stamp.render_profile(w, h, appearance.current_profile(), self._appearance_info())
         d = pymupdf.open("pdf", data)
         dpr = self.devicePixelRatioF()
@@ -1374,11 +1401,24 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         rec = [p for p in (QSettings().value("recent") or []) if os.path.isfile(p)]
         self.recent.clear()
         ic = icons.icon("file", T()["muted"], size=18)
+        t = T()
         for p in rec:
-            it = QListWidgetItem(ic, f"{os.path.basename(p)}")
+            it = QListWidgetItem(ic, "")
             it.setToolTip(p)
             it.setData(Qt.UserRole, p)
+            it.setSizeHint(QSize(0, 50))
             self.recent.addItem(it)
+            try:
+                when = datetime.fromtimestamp(os.path.getmtime(p)).strftime("%d %b %Y")
+            except OSError:
+                when = ""
+            folder = os.path.basename(os.path.dirname(p)) or os.path.dirname(p)
+            lbl = QLabel(f"<span style='font-size:14px'>{os.path.basename(p)}</span><br>"
+                         f"<span style='font-size:12px;color:{t['muted']}'>{folder}  \u00b7  {when}</span>")
+            lbl.setTextFormat(Qt.RichText)
+            lbl.setContentsMargins(34, 0, 0, 0)
+            lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self.recent.setItemWidget(it, lbl)
         self.recent.setVisible(bool(rec))
         self.recent_title.setVisible(bool(rec))
         if hasattr(self, "recent_menu"):
@@ -1802,7 +1842,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self.act_print.setEnabled(has_doc)
         self.act_page_setup.setEnabled(has_doc)
         self.header_print.setEnabled(has_doc)
-        for b in self.rail_doc_buttons + [self.rail_print]:
+        for b in self.rail_doc_buttons:
             b.setEnabled(has_doc)
         self.act_reveal.setEnabled(has_doc)
         ready = has_doc and n_fields > 0 and ident is not None and not self._signing

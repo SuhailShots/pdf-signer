@@ -20,9 +20,10 @@ Neither build is code-signed by a paid certificate yet: Windows SmartScreen may 
 and on another Mac right-click the app → **Open** the first time.
 
 ## Use
-The slim bar on the left holds the main options as icons (hover for their names): the blue **Add signature** icon opens the
-signing panel on the right (details, certificate, appearance); **Pages**, **Bookmarks**, **Comments** and **Signatures**
-open their list next to the page; plus Find, Print and Open. Both panels stay closed until you ask for them.
+The slim bar on the left holds the main options as labelled icons: the blue **Sign** icon opens the signing panel on the
+right (place the field, choose the certificate, details, look of the signature); **Pages**, **Bookmarks**, **Comments**
+and **Signatures** open their list next to the page; **Find** searches the document. **Open** and **Print** are in the
+header. Both panels stay closed until you ask for them.
 1. **Open** a PDF (or drag one onto the window).
 2. Plug in your token. Its certificate appears by itself in **Certificate** (step 2).
 3. Click or drag on the page with **Signature field** to place one or more signatures, or click **Sign here** on a

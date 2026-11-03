@@ -70,6 +70,7 @@ jobs:
           python tests/test_format_gui.py
           python tests/test_rail.py
           python tests/test_inline_gui.py
+          python tests/test_accessibility.py
 
       - name: Build app
         env:
@@ -145,6 +146,7 @@ jobs:
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_format_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_rail.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_inline_gui.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_accessibility.py
           packaging/build.sh
 
       - name: Attach to the GitHub release
