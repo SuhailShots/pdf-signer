@@ -558,9 +558,11 @@ class DocActionsMixin:
         self.bookmark_tree.itemDoubleClicked.connect(lambda *_: self.rename_bookmark_action())
         lay.addWidget(self.bookmark_tree, 1)
         row = QHBoxLayout()
-        row.addWidget(self._button("Add", "plus", slot=self.add_bookmark_action))
-        row.addWidget(self._button("Rename", None, slot=self.rename_bookmark_action))
-        row.addWidget(self._button("Delete", None, slot=self.delete_bookmark_action))
+        for b in (self._button("Add", "plus", slot=self.add_bookmark_action),
+                  self._button("Rename", None, slot=self.rename_bookmark_action),
+                  self._button("Delete", None, slot=self.delete_bookmark_action)):
+            b.setStyleSheet("padding: 6px 6px;")             # three buttons share a narrow panel
+            row.addWidget(b)
         lay.addLayout(row)
         return w
 

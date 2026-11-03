@@ -9,18 +9,18 @@ import icons
 
 LIGHT = dict(
     canvas="#E8E9EC", surface="#FFFFFF", panel="#F7F8FA", border="#E2E4E8", border_strong="#CBD0D6",
-    text="#1F2328", muted="#6B7280", hover="#EEF0F3", accent="#1A73E8", accent_hover="#1663C7",
-    accent_soft="#E3EEFD", input="#FFFFFF", scroll="#C3C8CE", success="#1E8E3E", success_bg="#E6F4EA",
-    info_bg="#E8F0FE", danger="#D93025", danger_bg="#FCE8E6", warn="#B06000", warn_bg="#FEF3DC", disabled_bg="#D5D9DE", disabled_fg="#FFFFFF",
-    tooltip_bg="#2B2F36", tooltip_fg="#FFFFFF", icon="#3C4043", icon_muted="#A3A9B1",
+    text="#1F2328", muted="#6B7280", hover="#EEF0F3", accent="#1A73E8", accent_hover="#1663C7", accent_fill="#1A73E8", accent_fill_hover="#1663C7",
+    accent_soft="#E3EEFD", input="#FFFFFF", scroll="#C3C8CE", success="#1A7C36", success_bg="#E6F4EA",
+    info_bg="#E8F0FE", danger="#C72C22", danger_bg="#FCE8E6", warn="#A55A00", warn_bg="#FEF3DC", disabled_bg="#E6E8EC", disabled_fg="#585F6B",
+    tooltip_bg="#2B2F36", tooltip_fg="#FFFFFF", icon="#3C4043", icon_muted="#80868F",
     page_border="#D3D6DB", shadow=(0, 0, 0, 28),
 )
 DARK = dict(
     canvas="#18191C", surface="#25272B", panel="#202226", border="#33363B", border_strong="#464A51",
-    text="#E8EAED", muted="#9AA0A6", hover="#2F3237", accent="#4C8DF6", accent_hover="#6AA1F8",
+    text="#E8EAED", muted="#9AA0A6", hover="#2F3237", accent="#4C8DF6", accent_hover="#6AA1F8", accent_fill="#2F6FDB", accent_fill_hover="#2860C0",
     accent_soft="#243756", input="#1C1D21", scroll="#4A4E55", success="#5BB974", success_bg="#1D3526",
-    info_bg="#1E2B42", danger="#F28B82", danger_bg="#3B1F1E", warn="#FBBC04", warn_bg="#3A3017", disabled_bg="#3A3D42", disabled_fg="#7D8187",
-    tooltip_bg="#E8EAED", tooltip_fg="#202124", icon="#C9CDD2", icon_muted="#5F646B",
+    info_bg="#1E2B42", danger="#F28B82", danger_bg="#3B1F1E", warn="#FBBC04", warn_bg="#3A3017", disabled_bg="#3A3D42", disabled_fg="#B0B5BC",
+    tooltip_bg="#E8EAED", tooltip_fg="#202124", icon="#C9CDD2", icon_muted="#858B93",
     page_border="#3A3D42", shadow=(0, 0, 0, 90),
 )
 
@@ -96,23 +96,31 @@ QToolButton#SegIcon {{ border-radius: 8px; padding: 6px 0; border: 1px solid tra
 QToolButton#SegIcon:checked {{ background: {t['surface']}; border: 1px solid {t['border']}; }}
 #Rail {{ background: {t['surface']}; border-right: 1px solid {t['border']}; }}
 #RailSep {{ background: {t['border']}; }}
-QToolButton#RailBtn {{ border-radius: 10px; padding: 4px 0 2px 0; font-size: 11px; color: {t['muted']}; }}
-QToolButton#RailBtn:checked {{ color: {t['accent']}; }}
-QToolButton#RailSign {{ background: {t['accent']}; border-radius: 10px; padding: 4px 0 2px 0; font-size: 11px; font-weight: 600; color: #FFFFFF; }}
-QToolButton#RailSign:hover {{ background: {t['accent']}; }}
-QToolButton#RailSign:checked {{ background: {t['accent']}; border: 2px solid {t['accent_soft']}; }}
+QToolButton#RailBtn {{ border-radius: 8px; padding: 4px 0 2px 0; font-size: 12px; color: {t['muted']}; }}
+QToolButton#RailBtn:checked {{ color: {t['text']}; font-weight: 600; }}
+QToolButton#RailBtn:disabled {{ color: {t['disabled_fg']}; }}
+QToolButton#RailSign {{ background: {t['accent_fill']}; border-radius: 8px; padding: 4px 0 2px 0; font-size: 12px;
+                        font-weight: 600; color: #FFFFFF; }}
+QToolButton#RailSign:hover {{ background: {t['accent_fill_hover']}; }}
+QToolButton#RailSign:checked {{ background: {t['accent_fill']}; border: 2px solid {t['accent_soft']}; }}
+QToolButton#RailSign:disabled {{ background: {t['disabled_bg']}; color: {t['disabled_fg']}; }}
+QToolButton:focus {{ border: 2px solid {t['accent']}; }}
+QPushButton:focus {{ border: 2px solid {t['accent']}; }}
+QPushButton#Primary:focus {{ border: 2px solid {t['text']}; }}
+QPushButton#Link:focus {{ border: 2px solid {t['accent']}; border-radius: 4px; }}
+QCheckBox:focus, QRadioButton:focus {{ outline: none; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 #FindBar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
 QCheckBox {{ spacing: 6px; }}
 
-QPushButton {{ background: {t['surface']}; border: 1px solid {t['border_strong']}; border-radius: 15px;
+QPushButton {{ background: {t['surface']}; border: 1px solid {t['border_strong']}; border-radius: 8px;
                padding: 5px 16px; min-height: 20px; font-weight: 600; }}
 QPushButton:hover {{ background: {t['hover']}; }}
 QPushButton:checked {{ background: {t['accent_soft']}; border-color: {t['accent']}; color: {t['accent']}; }}
-QPushButton#Primary {{ background: {t['accent']}; color: #FFFFFF; border: none; }}
-QPushButton#Primary:hover {{ background: {t['accent_hover']}; }}
+QPushButton#Primary {{ background: {t['accent_fill']}; color: #FFFFFF; border: none; }}
+QPushButton#Primary:hover {{ background: {t['accent_fill_hover']}; }}
 QPushButton#Primary:disabled {{ background: {t['disabled_bg']}; color: {t['disabled_fg']}; }}
-QPushButton#Big {{ padding: 10px 20px; font-size: 14px; border-radius: 20px; }}
+QPushButton#Big {{ padding: 10px 20px; font-size: 14px; border-radius: 10px; }}
 QPushButton#Link {{ border: none; background: transparent; color: {t['accent']}; padding: 2px 0;
                     font-weight: 500; border-radius: 0; text-align: left; }}
 QPushButton#Link:hover {{ color: {t['accent_hover']}; text-decoration: underline; }}
@@ -143,15 +151,15 @@ QComboBox QAbstractItemView {{ background: {t['surface']}; border: 1px solid {t[
 #RightPanel {{ background: {t['panel']}; border-left: 1px solid {t['border']}; }}
 #PanelFooter {{ background: {t['panel']}; border-top: 1px solid {t['border']}; }}
 #PanelTitle {{ font-size: 16px; font-weight: 650; }}
-#PanelHeading {{ font-size: 11px; font-weight: 700; color: {t['muted']}; letter-spacing: 0.6px; }}
+#PanelHeading {{ font-size: 12px; font-weight: 700; color: {t['muted']}; letter-spacing: 0.6px; }}
 #Card {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 12px; }}
-#StepBadge {{ background: {t['accent']}; color: #FFFFFF; border-radius: 10px; font-weight: 700; font-size: 11px;
+#StepBadge {{ background: {t['accent_fill']}; color: #FFFFFF; border-radius: 10px; font-weight: 700; font-size: 12px;
               min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }}
 #SectionTitle {{ font-weight: 650; }}
 #FieldRow {{ background: {t['panel']}; border: 1px solid {t['border']}; border-radius: 8px; }}
 #FieldRow[selected="true"] {{ border-color: {t['accent']}; background: {t['accent_soft']}; }}
 #Preview {{ background: #FFFFFF; border: 1px solid {t['border']}; border-radius: 8px; }}
-#Chip {{ border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 650; }}
+#Chip {{ border-radius: 10px; padding: 2px 9px; font-size: 12px; font-weight: 650; }}
 #Chip[kind="ok"] {{ background: {t['success_bg']}; color: {t['success']}; }}
 #Chip[kind="busy"] {{ background: {t['info_bg']}; color: {t['accent']}; }}
 #Chip[kind="none"] {{ background: {t['hover']}; color: {t['muted']}; }}

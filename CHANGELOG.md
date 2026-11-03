@@ -2,6 +2,29 @@
 
 All notable changes to PDF Signer, newest first.
 
+## Unreleased
+
+### Changed
+- **One name and one place for each action.** Signing now uses two names everywhere: *Place signature* (put the field on
+  the page) and *Sign document* (apply your signature). The left rail no longer repeats Open and Print (they stay in the
+  header) and the toolbar no longer repeats Find (it stays on the rail). The About button moved to the Help menu.
+- The left rail's blue Sign button is greyed out until a document is open, so *Open a PDF* is the one thing to click on
+  the empty screen. The side lists no longer show a second set of tabs; the rail already switches between them.
+- The signing panel has a fourth step, *Look of the signature*, with the live preview, the style list and Customize
+  appearance, right under Details. The certificate list says "Looking for your token…" while it searches.
+- Text controls (font, size, bold, italic, underline, colour, alignment) are on their own strip under the tools that
+  appears only while you work with text, with real alignment icons instead of text symbols. The Signatures icon on the
+  rail has its own icon.
+- Recent files show the folder and the date as well as the name. All buttons share one corner radius. Smallest text
+  is 12 px. Keyboard focus is shown with a clear outline.
+
+### Accessibility
+- Every icon-only button has a name a screen reader can read.
+- Colour contrast: success, warning and error text, disabled buttons and disabled icons now reach the recommended
+  contrast; filled blue buttons are deeper in dark mode (white text was only 3.3:1).
+- Text formatting buttons are 36 px and the left rail buttons 72 x 56 px, easier to hit with a finger.
+- A new automatic test checks the contrast values and that every icon button has a name.
+
 ## 1.7.6 - 2026-11-03
 
 ### Added
