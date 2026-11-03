@@ -94,6 +94,13 @@ QToolButton:checked {{ background: {t['accent_soft']}; }}
 QToolButton#TextTool {{ padding: 5px 10px; font-weight: 500; }}
 QToolButton#SegIcon {{ border-radius: 8px; padding: 6px 0; border: 1px solid transparent; }}
 QToolButton#SegIcon:checked {{ background: {t['surface']}; border: 1px solid {t['border']}; }}
+#Rail {{ background: {t['surface']}; border-right: 1px solid {t['border']}; }}
+#RailSep {{ background: {t['border']}; }}
+QToolButton#RailBtn {{ border-radius: 10px; padding: 4px 0 2px 0; font-size: 11px; color: {t['muted']}; }}
+QToolButton#RailBtn:checked {{ color: {t['accent']}; }}
+QToolButton#RailSign {{ background: {t['accent']}; border-radius: 10px; padding: 4px 0 2px 0; font-size: 11px; font-weight: 600; color: #FFFFFF; }}
+QToolButton#RailSign:hover {{ background: {t['accent']}; }}
+QToolButton#RailSign:checked {{ background: {t['accent']}; border: 2px solid {t['accent_soft']}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 #FindBar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
 QCheckBox {{ spacing: 6px; }}

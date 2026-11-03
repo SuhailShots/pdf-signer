@@ -66,6 +66,10 @@ jobs:
           python tests/test_gestures.py
           python tests/test_ocr.py
           python tests/test_locked_sign.py
+          python tests/test_objfmt.py
+          python tests/test_format_gui.py
+          python tests/test_rail.py
+          python tests/test_inline_gui.py
 
       - name: Build app
         env:
@@ -137,6 +141,10 @@ jobs:
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_gestures.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_ocr.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_locked_sign.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_objfmt.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_format_gui.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_rail.py
+          QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_inline_gui.py
           packaging/build.sh
 
       - name: Attach to the GitHub release

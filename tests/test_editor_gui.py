@@ -49,6 +49,17 @@ QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Yes)
 QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.Ok)
 QMessageBox.critical = staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError(f"error dialog: {a[1:]}")))
 editdialogs.ask_text = lambda *a, **k: answers["text"]
+import formatdlg  # noqa: E402
+
+
+def _auto_text_dialog(self):
+    """Stand-in for the text box window: type the answer and accept."""
+    self.edit.setPlainText(answers["text"])
+    self._accept()
+    return formatdlg.QDialog.Accepted
+
+
+formatdlg.TextFormatDialog.exec = _auto_text_dialog
 QInputDialog.getItem = staticmethod(lambda *a, **k: ("Mumbai", True))
 QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (answers["save"], ""))
 QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (answers["open"], ""))
@@ -148,7 +159,9 @@ assert QGuiApplication.clipboard().text() == txt
 ok(f"drag-select and copy ({len(txt.split())} words)")
 
 drag(word_pos(0, "Account", 0, 0.5), word_pos(0, "number", 0, 0.5))
-assert w.selected_text().startswith("unt num"), w.selected_text()
+sel = w.selected_text().split()          # which character a click lands on depends on the window width by a pixel
+assert len(sel) == 2 and sel[0] != "Account" and "Account".endswith(sel[0]) and sel[1] != "number" \
+    and "number".startswith(sel[1]), w.selected_text()
 ok("selection starts and ends inside words")
 
 p = word_pos(0, "transfers.", 0)
@@ -201,7 +214,9 @@ assert w.tool == "select", "one-shot tools should return to Select"
 ok("sticky note")
 
 w.set_tool("text")
-drag(vp(0, 300, 640), vp(0, 480, 690))
+drag(vp(0, 300, 640), vp(0, 480, 690))             # typed directly on the page
+w._inline["edit"].setPlainText(answers["text"])
+w.commit_inline()
 assert len(annots("FreeText")) == 1
 ok("text box")
 

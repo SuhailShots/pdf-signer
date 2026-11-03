@@ -16,7 +16,7 @@ datas += [(os.path.join(ROOT, "assets", "fonts"), os.path.join("assets", "fonts"
 WINRT = ("winrt.runtime", "winrt.windows.foundation", "winrt.windows.foundation.collections",
          "winrt.windows.globalization", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
          "winrt.windows.storage.streams")                     # Windows' built-in OCR engine
-for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal") + WINRT:
+for pkg in ("pyhanko", "pyhanko_certvalidator", "pkcs11", "asn1crypto", "tzlocal", "fontTools") + WINRT:
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

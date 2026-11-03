@@ -13,13 +13,16 @@ import pymupdf
 from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QGuiApplication, QKeySequence, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (
-    QCheckBox, QFrame, QGraphicsLineItem, QGraphicsPathItem, QGraphicsRectItem, QHBoxLayout, QInputDialog,
+    QCheckBox, QDialog, QFrame, QGraphicsLineItem, QGraphicsProxyWidget, QGraphicsPathItem, QGraphicsRectItem, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 import docops
 import editdialogs as dlg
+import fonts
+import formatdlg
 import icons
+import objfmt
 import theme
 from textsel import PageText, TextSelection
 from workdoc import NeedsPassword, WorkDoc
@@ -27,6 +30,7 @@ from workdoc import NeedsPassword, WorkDoc
 # id → (icon, tooltip)
 TOOLS = {
     "select": ("pointer", "Select text and objects (V)"),
+    "edittext": ("edittext", "Edit text: click a line or select text, then type"),
     "hand": ("hand", "Hand tool: drag to move around (H)"),
     "highlight": ("highlight", "Highlight text"),
     "underline": ("underline", "Underline text"),
@@ -48,7 +52,7 @@ TOOLS = {
     "field": ("field", "Add a signature field (F)"),
 }
 MARKUP_TOOLS = {"highlight", "underline", "strikeout", "squiggly"}
-TEXT_TOOLS = {"select"} | MARKUP_TOOLS
+TEXT_TOOLS = {"select", "edittext"} | MARKUP_TOOLS
 RUBBER_TOOLS = {"text", "rect", "ellipse", "line", "arrow", "stamp", "redact", "image", "link", "snapshot",
                 "formfield"}
 STICKY = TEXT_TOOLS | {"hand", "draw", "field"}
@@ -148,6 +152,9 @@ class EditorMixin:
         self._texts = {}
         self._sel_items = []
         self.sel_annot = None              # (page, xref) of the selected annotation
+        self._annot_kind = None            # 'text', 'image' or None for the selected annotation
+        self._inline = None                # the editor open on the page, if any (see inlinetext.py)
+        self._annot_movable = False
         self._annot_item = None
         self._drag = None
         self._rubber = None
@@ -196,11 +203,11 @@ class EditorMixin:
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(10, 0, 10, 0)
         lay.setSpacing(4)
+        # The two side panels are opened from the icon rail on the left; these buttons only carry their state.
         self.btn_thumbs = self._tool("sidebar", "Side panel: pages, bookmarks, comments, signatures", checkable=True)
-        self.btn_thumbs.setChecked(True)
-        self.btn_thumbs.toggled.connect(lambda on: self.left.setVisible(on))
-        lay.addWidget(self.btn_thumbs)
-        lay.addSpacing(6)
+        self.btn_thumbs.setParent(bar)
+        self.btn_thumbs.hide()
+        self.btn_thumbs.toggled.connect(lambda on: (self.left.setVisible(on), self._sync_rail()))
         self.btn_save = self._tool("save", "Save (⌘S)", self.save)
         self.btn_undo = self._tool("undo", "Undo (⌘Z)", self.undo)
         self.btn_redo = self._tool("redo", "Redo (⇧⌘Z)", self.redo)
@@ -239,9 +246,9 @@ class EditorMixin:
         lay.addWidget(self.btn_rot_r)
         lay.addStretch(1)
         self.btn_panel = self._tool("panel", "Signing panel", checkable=True)
-        self.btn_panel.setChecked(True)
-        self.btn_panel.toggled.connect(lambda on: self.right.setVisible(on))
-        lay.addWidget(self.btn_panel)
+        self.btn_panel.setParent(bar)
+        self.btn_panel.hide()
+        self.btn_panel.toggled.connect(lambda on: (self.right.setVisible(on), self._sync_rail()))
         return bar
 
     def _tool_bar(self):
@@ -271,7 +278,7 @@ class EditorMixin:
         lay.addWidget(self.btn_select)
         lay.addWidget(tool_btn("hand"))
         sep()
-        for t in ("highlight", "underline", "strikeout", "squiggly", "note", "text", "draw"):
+        for t in ("highlight", "underline", "strikeout", "squiggly", "note", "text", "edittext", "draw"):
             lay.addWidget(tool_btn(t))
         # shapes and stamps are menus
         self.shapes_btn = self._menu_tool("shapes", "Shapes: rectangle, ellipse, line, arrow")
@@ -334,6 +341,7 @@ class EditorMixin:
         self.size_spin.setToolTip("Text size")
         self.size_spin.valueChanged.connect(lambda v: self._set_style("font_size", v, "annot/fontsize"))
         self.style_labels = {"opacity": QLabel("Opacity")}
+        sl.addWidget(self.build_format_group())            # font, size, bold/italic/underline, colour, alignment
         for w in (self.color_btn, self.width_spin, self.size_spin, self.style_labels["opacity"], self.opacity):
             sl.addWidget(w)
         lay.addWidget(self.style_box)
@@ -356,9 +364,10 @@ class EditorMixin:
 
     def _refresh_style_controls(self):
         t = self.tool
-        self.color_btn.setVisible(t in WITH_COLOR)
+        self.color_btn.setVisible(t in WITH_COLOR and t != "text")
         self.width_spin.setVisible(t in WITH_WIDTH)
-        self.size_spin.setVisible(t == "text")
+        self.size_spin.setVisible(False)                   # the format group has the size
+        self.fmt_update_visibility()
         self.opacity.setVisible(t in WITH_OPACITY)
         self.style_labels["opacity"].setVisible(t in WITH_OPACITY)
         if t in WITH_COLOR:
@@ -404,6 +413,8 @@ class EditorMixin:
             tool = "select"
         if self.doc is None and tool != "select":
             tool = "select"
+        if getattr(self, "_inline", None) is not None:
+            self.commit_inline()
         self.tool = tool
         self.sign_mode = tool == "field"
         for tid, b in self.tool_buttons.items():
@@ -421,7 +432,8 @@ class EditorMixin:
         self._refresh_style_controls()
         hint = {
             "field": "Click or drag on a page to place a signature field. Press Esc when done.",
-            "note": "Click where the note should go.", "text": "Click or drag where the text should go.",
+            "note": "Click where the note should go.", "text": "Click or drag where the text should go, then type.",
+            "edittext": "Click a line of text (or select some), then type the new text.",
             "stamp": "Click where the stamp should go.", "redact": "Drag over the area to mark for redaction.",
             "snapshot": "Drag over the area to copy as a picture.", "link": "Drag over the area to make a link.",
             "image": "Drag a box where the image should go.", "formfield": "Drag a box for the new field.",
@@ -486,9 +498,15 @@ class EditorMixin:
         if self.doc is None or self.stack.currentIndex() != 1:
             return False
         t = self.tool
+        pos = self.view.mapToScene(e.position().toPoint())
+        if kind == "press" and self._inline is not None:
+            hit = self.view.scene().itemAt(pos, self.view.transform())
+            if not isinstance(hit, QGraphicsProxyWidget):         # a click outside the editor finishes it
+                self.commit_inline()
+                if t == "text":                                    # ...and does not start another box right away
+                    return True
         if t in ("hand", "field"):
             return False
-        pos = self.view.mapToScene(e.position().toPoint())
         if kind == "press":
             if e.button() != Qt.LeftButton:
                 return False
@@ -533,6 +551,8 @@ class EditorMixin:
         return False
 
     def _text_press(self, t, idx, item, pt, pos, e):
+        if t == "select" and self._start_annot_drag(idx, pt, pos):
+            return True
         now = time.monotonic()
         texts = self.text_for(idx)
         self.clear_annot_selection()
@@ -571,6 +591,9 @@ class EditorMixin:
             self._hover(t, pos)
             return False
         kind = d["kind"]
+        if kind == "annot":
+            self._annot_drag_to(d, pos, e)
+            return True
         if kind == "text":
             idx, item = self._page_at(pos, nearest=True)
             if item is None:
@@ -617,8 +640,13 @@ class EditorMixin:
         kind = d["kind"]
         if kind == "done":
             return True
+        if kind == "annot":
+            self._finish_annot_drag(d)
+            return True
         if kind == "text":
-            if self.selection.empty():
+            if t == "edittext":
+                self._edit_text_release(d, pos)
+            elif self.selection.empty():
                 self.clear_selection()
                 self._click_actions(d["idx"], self._pt(self.page_items[d["idx"]], pos))
             elif t in MARKUP_TOOLS:
@@ -649,6 +677,15 @@ class EditorMixin:
         pt = self._pt(item, pos)
         page = self.doc[idx]
         a = docops.find_annot(page, self._to_page_point(idx, pt))
+        if a is not None:
+            kind = objfmt.kind_of(page, a)
+            if kind == "text":
+                self.start_inline_textbox(idx, a.xref)
+                return True
+            if kind == "image":
+                self.select_annot(idx, a)
+                self.format_selected_object()
+                return True
         if a is not None and a.type[1] in ("Text", "FreeText", "Highlight", "Underline", "StrikeOut", "Squiggly"):
             self.edit_annot_text(idx, a.xref)
             return True
@@ -748,10 +785,7 @@ class EditorMixin:
                 doc[idx], t, rect=prect, color=self.tool_color(t), width=self.annot_width,
                 opacity=self.annot_opacity / 100, author=self.author))
         elif t == "text":
-            text = dlg.ask_text(self, "Add text", "Text:", "", multiline=True)
-            if text:
-                self.add_annotation("Add text", idx, lambda doc: docops.add_text_box(
-                    doc[idx], r, text, fontsize=self.font_size, color=self.tool_color("text"), author=self.author))
+            self.start_inline_new(idx, r)
         elif t == "stamp":
             what = self.stamp_image or self.stamp_name
             self.add_annotation("Add stamp", idx, lambda doc: docops.add_stamp(doc[idx], r, what))
@@ -762,7 +796,7 @@ class EditorMixin:
             path, _ = dlg.QFileDialog.getOpenFileName(self, "Choose an image", "",
                                                       "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.gif)")
             if path:
-                self.add_annotation("Add image", idx, lambda doc: docops.add_image(doc[idx], r, path))
+                self.add_annotation("Add image", idx, lambda doc: objfmt.add_image(doc[idx], r, path, author=self.author))
         elif t == "link":
             v = dlg.link_dialog(self, len(self.doc))
             if v:
@@ -852,18 +886,168 @@ class EditorMixin:
                 self.edit("Fill in form", lambda d: docops.set_widget_value(d[idx], xref, v), pages=[idx])
 
     # ───────────────────────────── selected comment ─────────────────────────────
+    MOVABLE = ("FreeText", "Stamp", "Square", "Circle")
+
     def select_annot(self, idx, a):
         self.clear_annot_selection()
         self.sel_annot = (idx, a.xref)
+        self._annot_movable = a.type[1] in self.MOVABLE
+        self._annot_kind = objfmt.kind_of(self.doc[idx], a)
+        self._draw_annot_box(idx, docops.page_to_displayed(self.doc[idx], a.rect))
+        self.fmt_update_visibility()
+        self.update_state()
+
+    def _draw_annot_box(self, idx, r):
+        """The dashed frame (with corner handles when it can be moved) around the selected annotation."""
+        if self._annot_item is not None:
+            try:
+                self._annot_item.setParentItem(None)
+                self.view.scene().removeItem(self._annot_item)
+            except RuntimeError:
+                pass
         item = self.page_items[idx]
-        r = docops.page_to_displayed(self.doc[idx], a.rect)
         z = self.zoom_built
+        accent = QColor(theme.tokens()["accent"])
         box = QGraphicsRectItem(QRectF(r.x0 * z - 3, r.y0 * z - 3, r.width * z + 6, r.height * z + 6), item)
-        box.setPen(QPen(QColor(theme.tokens()["accent"]), 1.5, Qt.DashLine))
+        box.setPen(QPen(accent, 1.5, Qt.DashLine))
         box.setZValue(7)
         box.setAcceptedMouseButtons(Qt.NoButton)
+        if self._annot_movable:
+            for x, y in ((r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)):
+                h = QGraphicsRectItem(QRectF(x * z - 4, y * z - 4, 8, 8), box)
+                h.setBrush(QBrush(QColor("#FFFFFF")))
+                h.setPen(QPen(accent, 1.5))
+                h.setAcceptedMouseButtons(Qt.NoButton)
         self._annot_item = box
-        self.update_state()
+
+    def _formattable_selection(self):
+        return bool(self.sel_annot) and getattr(self, "_annot_kind", None) in ("text", "image")
+
+    # ---- moving and resizing the selected object by hand
+    def _start_annot_drag(self, idx, pt, pos):
+        if not self.sel_annot or self.sel_annot[0] != idx or not getattr(self, "_annot_movable", False):
+            return False
+        a = docops.annot_by_xref(self.doc[idx], self.sel_annot[1])
+        if a is None:
+            return False
+        r = docops.page_to_displayed(self.doc[idx], a.rect)
+        reach = 9 / max(self.zoom_built, 0.01)
+        corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)]
+        mode = None
+        for i, (x, y) in enumerate(corners):
+            if abs(pt.x() - x) <= reach and abs(pt.y() - y) <= reach:
+                mode = ("resize", i)
+                break
+        if mode is None and r.contains(pymupdf.Point(pt.x(), pt.y())):
+            mode = ("move", None)
+        if mode is None:
+            return False
+        self._drag = dict(kind="annot", mode=mode, idx=idx, xref=self.sel_annot[1], rect0=pymupdf.Rect(r),
+                          start=pos, p0=pt, rect=None, moved=False)
+        return True
+
+    def _annot_drag_to(self, d, pos, e):
+        idx = d["idx"]
+        item = self.page_items[idx]
+        pt = self._pt(item, pos)
+        d["moved"] = d["moved"] or self._moved(d, pos)
+        if not d["moved"]:
+            return
+        page_rect = self.doc[idx].rect * self.doc[idx].rotation_matrix
+        page_rect.normalize()
+        r0 = d["rect0"]
+        kind, corner = d["mode"]
+        if kind == "move":
+            dx, dy = pt.x() - d["p0"].x(), pt.y() - d["p0"].y()
+            dx = max(page_rect.x0 - r0.x0, min(page_rect.x1 - r0.x1, dx))
+            dy = max(page_rect.y0 - r0.y0, min(page_rect.y1 - r0.y1, dy))
+            new = pymupdf.Rect(r0.x0 + dx, r0.y0 + dy, r0.x1 + dx, r0.y1 + dy)
+        else:
+            fixed = [(r0.x1, r0.y1), (r0.x0, r0.y1), (r0.x0, r0.y0), (r0.x1, r0.y0)][corner]
+            px = max(page_rect.x0, min(page_rect.x1, pt.x()))
+            py = max(page_rect.y0, min(page_rect.y1, pt.y()))
+            w, h = abs(px - fixed[0]), abs(py - fixed[1])
+            if self._annot_kind == "image" and not (e.modifiers() & Qt.ShiftModifier) and r0.width and r0.height:
+                k = max(w / r0.width, h / r0.height)               # keep the picture's shape (Shift: stretch)
+                w, h = r0.width * k, r0.height * k
+                px = fixed[0] + (w if px >= fixed[0] else -w)
+                py = fixed[1] + (h if py >= fixed[1] else -h)
+            new = pymupdf.Rect(min(fixed[0], px), min(fixed[1], py), max(fixed[0], px), max(fixed[1], py))
+            if new.width < 10 or new.height < 10:
+                return
+        d["rect"] = new
+        self._draw_annot_box(idx, new)
+
+    def _finish_annot_drag(self, d):
+        if not d["moved"] or d["rect"] is None:
+            return
+        idx, xref, new = d["idx"], d["xref"], d["rect"]
+        out = []
+        label = "Move" if d["mode"][0] == "move" else "Resize"
+        ok = self.edit(label, lambda doc: out.append(objfmt.set_rect(doc[idx], xref, new).xref), pages=[idx])
+        if ok and out:
+            self._reselect(idx, out[0])
+
+    def _reselect(self, idx, xref):
+        a = docops.annot_by_xref(self.doc[idx], xref) if idx < len(self.doc) else None
+        if a is not None:
+            self.select_annot(idx, a)
+
+    # ---- formatted text boxes and pictures
+    def new_text_box(self, idx, r):
+        d = formatdlg.TextFormatDialog(self, "", None, (r.width, r.height), self.font_size,
+                                       self.tool_color("text"), "Add text")
+        if d.exec() != QDialog.Accepted or not d.plain_text().strip():
+            return
+        html, props = d.html, d.props
+        out = []
+        ok = self.add_annotation("Add text", idx, lambda doc: out.append(
+            objfmt.add_text(doc[idx], r, html, author=self.author, **props).xref))
+        if ok and out:
+            self._reselect(idx, out[0])
+
+    def format_selected_object(self):
+        if not self._formattable_selection():
+            return
+        idx, xref = self.sel_annot
+        if self._annot_kind == "text":
+            self.format_text_box(idx, xref)
+        else:
+            self.format_picture(idx, xref)
+
+    def format_text_box(self, idx, xref):
+        info = objfmt.text_info(self.doc[idx], xref)
+        if info is None:
+            return
+        r = info["rect"]
+        d = formatdlg.TextFormatDialog(self, info["html"], info, (r.width, r.height), self.font_size, "#000000",
+                                       "Format text box")
+        if d.exec() != QDialog.Accepted:
+            return
+        html, props = d.html, d.props
+        out = []
+        ok = self.edit("Format text box", lambda doc: out.append(
+            objfmt.update_text(doc[idx], xref, html=html, **props).xref), pages=[idx])
+        if ok and out:
+            self._reselect(idx, out[0])
+
+    def format_picture(self, idx, xref):
+        info = objfmt.image_info(self.doc[idx], xref)
+        if info is None:
+            return
+        orig = objfmt._read_blob(self.doc, info["orig"])
+        if not orig:
+            return QMessageBox.warning(self, "Picture", "The original picture is missing from this file, so it "
+                                       "can't be re-formatted. You can still move and resize it.")
+        d = formatdlg.ImageFormatDialog(self, orig, info, "Format picture")
+        if d.exec() != QDialog.Accepted:
+            return
+        changes = d.changes
+        out = []
+        ok = self.edit("Format picture", lambda doc: out.append(
+            objfmt.update_image(doc[idx], xref, **changes).xref), pages=[idx])
+        if ok and out:
+            self._reselect(idx, out[0])
 
     def clear_annot_selection(self):
         if self._annot_item is not None:
@@ -874,6 +1058,8 @@ class EditorMixin:
                 pass
         self._annot_item = None
         self.sel_annot = None
+        self._annot_kind = None
+        self.fmt_update_visibility()
 
     def edit_annot_text(self, idx, xref):
         page = self.doc[idx]
@@ -984,21 +1170,50 @@ class EditorMixin:
                   pages=list(per_page))
         self.statusBar().showMessage("Marked. Use Edit → Apply Redactions to remove it permanently.", 7000)
 
+    def _edit_text_release(self, d, pos):
+        """Edit-text tool: a plain click picks the line under it, a drag uses the selected text."""
+        idx = d["idx"]
+        if self.selection.empty():
+            texts = self.text_for(idx)
+            pt = self._pt(self.page_items[idx], pos)
+            w = texts.word_at(pt.x(), pt.y()) if texts is not None and len(texts) else None
+            if w is None:
+                hit = texts.hit(pt.x(), pt.y(), reach=HOVER_REACH) if texts is not None and len(texts) else None
+                w = hit[0] if hit is not None else None
+            if w is None:
+                return
+            line = texts.line_of(w)
+            self.selection.set((idx, line[0], 0), (idx, line[-1], len(texts.words[line[-1]][1])))
+            self.refresh_selection_items()
+        self.replace_selection()
+
     def replace_selection(self):
+        """Edit the selected text right on the page."""
         per_page = self.selection.page_rects(self.text_for, lambda i: self.doc[i])
         if len(per_page) != 1:
             QMessageBox.information(self, "Edit text", "Select text on a single page to edit it.")
             return
         (pno, rects), = per_page.items()
-        old = self.selected_text()
-        new = dlg.ask_text(self, "Edit text", "Replace the selected text with:", old.replace("\n", " "))
-        if new is None or new == old:
-            return
-        result = {}
+        old = self.selected_text().replace("\n", " ")
+        page = self.doc[pno]
+        area = pymupdf.Rect(rects[0])
+        for r in rects[1:]:
+            area |= r
+        spans = [s for b in page.get_text("dict", clip=area)["blocks"] for ln in b.get("lines", [])
+                 for s in ln["spans"] if pymupdf.Rect(s["bbox"]).intersects(area)]
+        size, color, family = 12.0, "#000000", "Sans Serif"
+        if spans:
+            size = round(spans[0]["size"], 1)
+            c = spans[0]["color"]
+            color = "#%02x%02x%02x" % ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+            name = spans[0]["font"].split("+")[-1]
+            for cand in (name, name.split("-")[0], name.replace("MT", ""), name.replace("PSMT", "")):
+                if fonts.family_faces(cand):
+                    family = next(f for f in fonts.installed_families() if f.lower() == cand.lower())
+                    break
+        shown = docops.page_to_displayed(page, area)
         self.clear_selection()
-        self.edit("Edit text", lambda d: result.__setitem__("fit", docops.replace_text(d[pno], rects, new)), pages=[pno])
-        if result.get("fit") is False:
-            self.statusBar().showMessage("The new text is longer than the space, so part of it may be cut off.", 8000)
+        self.start_inline_replace(pno, rects, shown + (-2, -1, 8, 1), old, size, color, family)
 
     # ───────────────────────────── context menu ─────────────────────────────
     def show_context_menu(self, e):
@@ -1025,7 +1240,11 @@ class EditorMixin:
             a = docops.find_annot(self.doc[idx], self._to_page_point(idx, pt))
             if a is not None and a.type[1] not in ("Link", "Widget", "Redact"):
                 self.select_annot(idx, a)
-                if a.type[1] in ("Text", "FreeText", "Highlight", "Underline", "StrikeOut", "Squiggly"):
+                kind = objfmt.kind_of(self.doc[idx], a)
+                if kind in ("text", "image"):
+                    menu.addAction("Format text box…" if kind == "text" else "Format picture…",
+                                   self.format_selected_object)
+                elif a.type[1] in ("Text", "FreeText", "Highlight", "Underline", "StrikeOut", "Squiggly"):
                     menu.addAction("Edit comment…", lambda: self.edit_annot_text(idx, a.xref))
                 menu.addAction("Delete", self.delete_selected)
             else:
@@ -1201,6 +1420,7 @@ class EditorMixin:
         still be appended. garbage: compact the file when rewriting (used by redaction)."""
         if not self.work:
             return False
+        self.commit_inline()                       # text being typed becomes part of the document first
         if structural or not self.work.doc.can_save_incrementally():
             structural = True
             if self.work.has_signatures() and not self._warned_signatures:
@@ -1292,6 +1512,7 @@ class EditorMixin:
         self.doc_title.setText(name + ("  •  edited" if dirty else ""))
 
     def save(self):
+        self.commit_inline()
         if not self.work:
             return False
         if self.path == getattr(self, "_untitled", None):
@@ -1302,6 +1523,7 @@ class EditorMixin:
         return self._write(self.path, switch=False)
 
     def save_as(self):
+        self.commit_inline()
         if not self.work:
             return False
         base, _ = os.path.splitext(self.path)
@@ -1311,6 +1533,7 @@ class EditorMixin:
         return self._write(path, switch=True)
 
     def save_copy(self):
+        self.commit_inline()
         if not self.work:
             return False
         base, _ = os.path.splitext(self.path)
@@ -1344,6 +1567,7 @@ class EditorMixin:
         return True
 
     def confirm_discard(self):
+        self.commit_inline()
         """Ask what to do with unsaved edits. True if it's fine to close or replace the document."""
         if not self.work or not self.work.dirty:
             return True
@@ -1395,6 +1619,8 @@ class EditorMixin:
             self.act_unprotect.setEnabled(bool(w and w.was_encrypted))
             self.act_apply_redact.setEnabled(has and docops.count_redactions(self.doc) > 0)
         self.btn_delete.setEnabled(has and (bool(self.sel_annot) or bool(self.view.scene().selectedItems())))
+        if hasattr(self, "act_format_obj"):
+            self.act_format_obj.setEnabled(has and self._formattable_selection())
 
 
 def QIcon_from(pixmap):

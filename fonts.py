@@ -200,3 +200,179 @@ class FontSpec:
         if self.file:
             kw["fontfile"] = self.file
         page.insert_text(point, text, fontsize=size, color=color, **kw)
+
+
+# ───────────────────────────── every installed font (for text boxes) ─────────────────────────────
+# Text boxes can use any font installed on this computer. A font is found by family name; its files are indexed
+# once (and the result is cached), and only the letters actually used are embedded in the PDF.
+
+import io
+import json
+import logging
+import threading
+
+logging.getLogger("fontTools").setLevel(logging.CRITICAL)      # it chatters about tables it can't cut down
+
+FACE_EXT = (".ttf", ".otf", ".ttc", ".otc")
+GENERIC = {"sans-serif": "Sans-serif", "serif": "Serif", "monospace": "Monospace"}
+_PLAIN = ("", "regular", "book", "roman", "normal", "plain", "medium")
+_idx_lock = threading.Lock()
+_faces = None                      # {family: {slot: (path, face)}}
+_face_cache = {}
+
+
+def _index_path():
+    return os.path.join(appdata.data_dir(), "fontindex.json")
+
+
+def _slot(style):
+    s = (style or "").lower().strip()
+    bold, italic = "bold" in s and "semi" not in s and "demi" not in s, ("italic" in s or "oblique" in s)
+    rest = s.replace("bold", "").replace("italic", "").replace("oblique", "").replace("regular", "").strip()
+    if rest and rest not in _PLAIN:
+        return None                                    # Light, Condensed, Black …: not one of the four basic looks
+    return ("bold" if bold else "") + ("italic" if italic else "") or "regular"
+
+
+def _scan_files(known):
+    """{path: [mtime, [[family, style, face], …]]} for every font file; `known` entries that are unchanged are reused."""
+    from PIL import ImageFont
+    out = {}
+    roots = [user_font_dir(), bundled_font_dir()] + [d for d in _search_dirs()]
+    seen = set()
+    for root in roots:
+        if not os.path.isdir(root) or root in seen:
+            continue
+        seen.add(root)
+        depth0 = root.rstrip(os.sep).count(os.sep)
+        for dirpath, dirnames, filenames in os.walk(root):
+            if dirpath.count(os.sep) - depth0 >= 3:
+                dirnames[:] = []
+            for fn in filenames:
+                if not fn.lower().endswith(FACE_EXT) or fn.startswith("."):
+                    continue
+                path = os.path.join(dirpath, fn)
+                try:
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if path in out:
+                    continue
+                old = known.get(path)
+                if old and old[0] == mtime:
+                    out[path] = old
+                    continue
+                faces = []
+                for i in range(64 if fn.lower().endswith((".ttc", ".otc")) else 1):
+                    try:
+                        fam, style = ImageFont.truetype(path, 10, index=i).getname()
+                    except Exception:
+                        break
+                    faces.append([fam, style, i])
+                out[path] = [mtime, faces]
+    return out
+
+
+def _build_faces(files):
+    fams = {}
+    for path, (_m, faces) in files.items():
+        for fam, style, i in faces:
+            if not fam or fam.startswith(".") or "LastResort" in fam:
+                continue
+            slot = _slot(style)
+            if slot is None:
+                continue
+            fams.setdefault(fam, {}).setdefault(slot, (path, i))
+    return fams
+
+
+def _load_cached():
+    try:
+        with open(_index_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("files", {}) if data.get("v") == 1 else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def refresh_index():
+    """Scan the font folders and cache the result. Slow the first time (a few seconds), quick afterwards."""
+    global _faces
+    with _idx_lock:
+        files = _scan_files(_load_cached())
+        try:
+            tmp = _index_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "files": files}, f)
+            os.replace(tmp, _index_path())
+        except OSError:
+            pass
+        _faces = _build_faces(files)
+    return _faces
+
+
+def start_index_in_background():
+    """Load the cached index now and refresh it on a thread, so the font list is ready without a wait."""
+    global _faces
+    cached = _load_cached()
+    if cached and _faces is None:
+        _faces = _build_faces(cached)
+    threading.Thread(target=refresh_index, daemon=True).start()
+
+
+def installed_families():
+    """Sorted family names of the installed fonts that can be used in text boxes."""
+    if _faces is None:
+        refresh_index()
+    return sorted(_faces, key=str.lower)
+
+
+def family_faces(family):
+    """{'regular': (path, face), 'bold': …, 'italic': …, 'bolditalic': …} for an installed family (any case)."""
+    if _faces is None:
+        refresh_index()
+    for name in (family, next((f for f in _faces if f.lower() == (family or "").lower()), None)):
+        if name in _faces:
+            return dict(_faces[name])
+    return {}
+
+
+def face_bytes(path, face=0):
+    """The font file's bytes; one face of a collection (.ttc) is cut out as a standalone font."""
+    key = (path, face)
+    if key not in _face_cache:
+        if path.lower().endswith((".ttc", ".otc")):
+            from fontTools.ttLib import TTCollection
+            font = TTCollection(path, lazy=True).fonts[face]
+            buf = io.BytesIO()
+            font.save(buf)
+            data = buf.getvalue()
+        else:
+            with open(path, "rb") as f:
+                data = f.read()
+        if len(_face_cache) > 24:
+            _face_cache.pop(next(iter(_face_cache)))
+        _face_cache[key] = data
+    return _face_cache[key]
+
+
+def subset_face(path, face, text):
+    """The font reduced to the characters of `text` (keeps shaping tables, so Indic scripts still work)."""
+    data = face_bytes(path, face)
+    try:
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+        opts = subset.Options()
+        opts.layout_features = ["*"]
+        opts.notdef_outline = True
+        opts.hinting = False
+        opts.name_IDs = ["*"]
+        font = TTFont(io.BytesIO(data), lazy=True)
+        sub = subset.Subsetter(opts)
+        sub.populate(text=text + " ")
+        sub.subset(font)
+        out = io.BytesIO()
+        font.save(out)
+        return out.getvalue()
+    except Exception:
+        return data

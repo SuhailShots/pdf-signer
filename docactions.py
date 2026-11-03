@@ -732,6 +732,8 @@ class DocActionsMixin:
             label = tip.split(":")[0].split(" (")[0]
             sc = {"select": "V", "hand": "H"}.get(tid)
             add(c, label, lambda _=False, t=tid: self.set_tool(t), sc, doc=tid != "select")
+        c.addSeparator()
+        self.act_format_obj = add(c, "Format Selected Text Box or Picture…", self.format_selected_object, "Ctrl+Shift+T")
 
         o = mb.addMenu("Organize")
         add(o, "Rotate Left", lambda: self.rotate_selected(-90), doc=True)
