@@ -2,7 +2,7 @@
 
 All notable changes to PDF Signer, newest first.
 
-## Unreleased
+## 1.7.7 - 2026-11-03
 
 ### Changed
 - **One name and one place for each action.** Signing now uses two names everywhere: *Place signature* (put the field on
