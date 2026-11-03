@@ -120,7 +120,7 @@ def editor():
 
 
 # ---- the toolbar: a font selector with the installed fonts
-assert w.fmt_font.count() > 100, w.fmt_font.count()
+assert w.fmt_font.count() > 20, w.fmt_font.count()      # a bare CI machine has far fewer fonts than a desktop
 names = [w.fmt_font.itemText(i) for i in range(w.fmt_font.count())]
 assert "Sans-serif" in names and "Serif" in names and "Monospace" in names
 installed = [n for n in ("Georgia", "Arial", "Times New Roman", "Courier New", "Helvetica") if n in names]
