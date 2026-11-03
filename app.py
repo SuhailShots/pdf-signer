@@ -24,11 +24,12 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, QSize, Q
 from PySide6.QtGui import QTransform, QAction, QActionGroup, QBrush, QColor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtPrintSupport import QPageSetupDialog, QPrinter
 from PySide6.QtWidgets import (
-    QPinchGesture, QScroller, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsRectItem,
+    QPinchGesture, QScroller, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsProxyWidget, QGraphicsRectItem,
     QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+import fonts
 import icons
 import certstore
 import osutil
@@ -46,6 +47,7 @@ import appearance
 import appearancedlg
 from docactions import DocActionsMixin
 from editor import EditorMixin, FindBar
+from inlinetext import InlineTextMixin
 from workdoc import NeedsPassword, WorkDoc
 
 from version import APP_AUTHOR, APP_NAME, APP_VERSION
@@ -282,6 +284,8 @@ class PdfView(QGraphicsView):
         return super().viewportEvent(e)
 
     def keyPressEvent(self, e):
+        if self.win._inline is not None:                 # typing in a text editor on the page
+            return super().keyPressEvent(e)
         if self.win.view_key(e):
             return
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
@@ -405,7 +409,7 @@ class _Bridge(QObject):
 
 # ───────────────────────────── main window ─────────────────────────────
 
-class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
+class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -445,7 +449,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
 
         self._thumb_done = set()
         self._untitled = None
-        self._interactive = (PlacementItem, sigui.SignatureOverlay, sigui.EmptyFieldOverlay)
+        self._interactive = (PlacementItem, sigui.SignatureOverlay, sigui.EmptyFieldOverlay, QGraphicsProxyWidget)
         self._placement_type = PlacementItem
         self.init_editor()
         self._preview_timer = QTimer(self, singleShot=True, interval=250)
@@ -505,9 +509,13 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
+        body.addWidget(self._build_rail())
         body.addWidget(self._build_left())
         body.addWidget(self._build_center(), 1)
         body.addWidget(self._build_right())
+        self.left.hide()                        # the side panels open from the icon rail
+        self.right.hide()
+        self._sync_rail()
         root.addLayout(body, 1)
         self.setCentralWidget(central)
         self.statusBar().setSizeGripEnabled(False)
@@ -539,6 +547,70 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         lay.addWidget(self.header_sign)
         lay.addWidget(self._tool("info", "About PDF Signer", self.show_about))
         return h
+
+    def _build_rail(self):
+        """The slim icon bar on the left: signing, the side panels and a few everyday actions."""
+        self.rail = QWidget()
+        self.rail.setObjectName("Rail")
+        self.rail.setFixedWidth(76)
+        lay = QVBoxLayout(self.rail)
+        lay.setContentsMargins(8, 10, 8, 10)
+        lay.setSpacing(4)
+
+        def rb(icon, tip, slot, checkable=False, name="RailBtn", text=""):
+            b = QToolButton()
+            b.setObjectName(name)
+            b.setToolTip(tip)
+            b.setText(text)
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setCheckable(checkable)
+            b.setFixedSize(64, 56)
+            b.setIconSize(QSize(22, 22))
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(slot)
+            self._icon_targets.append((b, icon, "white" if name == "RailSign" else "icon"))
+            lay.addWidget(b, 0, Qt.AlignHCenter)
+            return b
+
+        def sep():
+            f = QFrame()
+            f.setObjectName("RailSep")
+            f.setFixedHeight(1)
+            lay.addSpacing(4)
+            lay.addWidget(f)
+            lay.addSpacing(4)
+
+        self.rail_sign = rb("pen", "Add signature: open the signing panel", self._rail_sign, True, "RailSign", "Sign")
+        sep()
+        names = ("Pages: thumbnails of every page", "Bookmarks", "Comments and markup", "Signatures in this document")
+        labels = ("Pages", "Bookmarks", "Comments", "Signatures")
+        self.rail_tabs = [rb(icon, tip, lambda _=False, i=i: self._rail_tab(i), True, text=labels[i])
+                          for i, (icon, tip) in enumerate(zip(("organize", "bookmark", "comment", "shield"), names))]
+        sep()
+        self.rail_find = rb("search", "Find (\u2318F)", self.show_find, text="Find")
+        lay.addStretch(1)
+        self.rail_print = rb("print", "Print", self.print_dialog, text="Print")
+        self.rail_open = rb("open", "Open a PDF (\u2318O)", self.open_dialog, text="Open")
+        self.rail_doc_buttons = self.rail_tabs + [self.rail_find, self.rail_print]
+        return self.rail
+
+    def _rail_sign(self):
+        self.btn_panel.setChecked(not self.right.isVisible())
+
+    def _rail_tab(self, i):
+        if self.left.isVisible() and self.left_stack.currentIndex() == i:
+            self.btn_thumbs.setChecked(False)
+        else:
+            self.show_left_tab(i)
+        self._sync_rail()
+
+    def _sync_rail(self):
+        if not hasattr(self, "rail_tabs") or not hasattr(self, "left_stack"):
+            return
+        shown = self.left.isVisible()
+        for i, b in enumerate(self.rail_tabs):
+            b.setChecked(shown and self.left_stack.currentIndex() == i)
+        self.rail_sign.setChecked(self.right.isVisible())
 
     def _build_left(self):
         self.left = QWidget()
@@ -619,6 +691,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.left_title.setText(("PAGES", "BOOKMARKS", "COMMENTS", "SIGNATURES")[i])
         if not self.left.isVisible():
             self.btn_thumbs.setChecked(True)
+        self._sync_rail()
 
     def _build_center(self):
         self.stack = QStackedWidget()
@@ -722,6 +795,8 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         title_row.addWidget(self.panel_icon)
         title_row.addWidget(label("Digital signature", "PanelTitle"))
         title_row.addStretch(1)
+        close = self._tool("close", "Close the signing panel", lambda: self.btn_panel.setChecked(False))
+        title_row.addWidget(close)
         lay.addLayout(title_row)
         lay.addWidget(label("Place a field, pick your certificate and sign.", "Muted", wrap=True))
 
@@ -1425,6 +1500,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         return out
 
     def rebuild(self):
+        self.commit_inline()
         if not self.doc:
             return
         if self.page_items:
@@ -1726,6 +1802,8 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
         self.act_print.setEnabled(has_doc)
         self.act_page_setup.setEnabled(has_doc)
         self.header_print.setEnabled(has_doc)
+        for b in self.rail_doc_buttons + [self.rail_print]:
+            b.setEnabled(has_doc)
         self.act_reveal.setEnabled(has_doc)
         ready = has_doc and n_fields > 0 and ident is not None and not self._signing
         self.lock_box.setEnabled(not locked)
@@ -1751,6 +1829,7 @@ class MainWindow(EditorMixin, DocActionsMixin, QMainWindow):
 
     # ---------- signing ----------
     def sign(self):
+        self.commit_inline()
         if not self.doc:
             return self.open_dialog()
         if not self.right.isVisible():
@@ -1984,7 +2063,26 @@ def ocr_check_cli():
     print("Read from test picture:", words)
 
 
+def font_check_cli():
+    """`PDF Signer --font-check`: how many fonts were found, and whether an installed font can be embedded."""
+    import objfmt
+    families = fonts.installed_families()
+    print("Installed font families:", len(families))
+    fam = next((f for f in ("Georgia", "Arial", "Helvetica", "Times New Roman") if fonts.family_faces(f)), None)
+    if not fam:
+        print("No common font to try")
+        return
+    doc = pymupdf.open()
+    page = doc.new_page()
+    objfmt.add_text(page, pymupdf.Rect(40, 40, 300, 100),
+                    f"<p><span style=\"font-family:'{fam}';font-size:16pt\">Embedded {fam}</span></p>", border="#000000")
+    data = doc.tobytes()
+    print("Text box in", fam, "->", len(data), "bytes,", "font embedded" if fam.encode() in data else "font NOT embedded")
+
+
 def main():
+    if "--font-check" in sys.argv:
+        return font_check_cli()
     if "--list-tokens" in sys.argv:
         return list_tokens_cli()
     if "--ocr-check" in sys.argv:
@@ -1996,6 +2094,7 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setStyle("Fusion")
+    fonts.start_index_in_background()          # the list of installed fonts, ready by the time it is needed
     w = MainWindow()
     app.window = w
     w.show()

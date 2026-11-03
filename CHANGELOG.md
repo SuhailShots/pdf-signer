@@ -2,6 +2,35 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.7.6 - 2026-11-03
+
+### Added
+- **Type directly on the page:** the Text tool, double-clicking a text box and editing existing text no longer open
+  pop-up windows. A box appears over the page and you type in it; click outside to finish, Esc to cancel,
+  Ctrl/Cmd+Enter to finish from the keyboard. Text boxes grow downwards as you type.
+- **Edit text tool in the toolbar:** click a line of text (or select some), type the new text, click away. The old text
+  is removed from the file. Edit > Edit Selected Text works the same way.
+- **Font selector in the toolbar:** with the Text or Edit text tool, or a text box selected, the toolbar shows a font
+  list with every font installed on your computer (each shown in its own typeface), the size, bold, italic, underline,
+  colour and alignment. Formatting applies to the selected text while typing, or to the whole box when a box is selected.
+- **Formatted text boxes:** besides the toolbar, Format Selected Text Box (Ctrl+Shift+T, or right-click > Format) sets
+  line spacing, a fill colour, a border (colour, width, dashed), opacity and rotation, with a live preview. Text boxes
+  embed the fonts they use, but only the letters needed, so files stay small and look the same everywhere.
+  Non-Latin text such as Hindi works too.
+- **Pictures as objects:** an inserted picture can be selected, moved and resized by dragging, and formatted at any
+  time (double-click or right-click > Format picture): exact size, rotation to any angle, flip, crop, opacity,
+  brightness, contrast, black and white and a border. Changes always start from the original picture, so nothing
+  degrades; the original is kept inside the file.
+- **Move and resize:** text boxes, pictures, stamps and shapes can be dragged to move, or by their corner handles to
+  resize (Shift stretches a picture).
+
+### Changed
+- The left side bar is now a slim icon rail with a label under each icon: Sign, Pages, Bookmarks, Comments, Signatures,
+  Find, Print and Open. The page, bookmark, comment and signature lists open from their icons and close again with
+  a second click.
+- The right-hand signing panel is closed until you click the Sign icon, and has its own close button, so the
+  document gets the whole window by default.
+
 ## 1.7.5 - 2026-10-31
 
 ### Added

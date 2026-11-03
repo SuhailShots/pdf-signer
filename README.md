@@ -20,6 +20,9 @@ Neither build is code-signed by a paid certificate yet: Windows SmartScreen may 
 and on another Mac right-click the app → **Open** the first time.
 
 ## Use
+The slim bar on the left holds the main options as icons (hover for their names): the blue **Add signature** icon opens the
+signing panel on the right (details, certificate, appearance); **Pages**, **Bookmarks**, **Comments** and **Signatures**
+open their list next to the page; plus Find, Print and Open. Both panels stay closed until you ask for them.
 1. **Open** a PDF (or drag one onto the window).
 2. Plug in your token. Its certificate appears by itself in **Certificate** (step 2).
 3. Click or drag on the page with **Signature field** to place one or more signatures, or click **Sign here** on a
@@ -43,6 +46,17 @@ as in other readers. The **Snapshot** tool copies an area as a picture.
   *Flatten Form Fields* locks the answers in.
 - **Undo/redo** for every change. Nothing touches the original until you **Save**; unsaved changes are never lost
   silently.
+
+## Text boxes and pictures
+- **Text:** pick the Text tool, drag a box and type straight onto the page; click outside to finish. The toolbar shows a
+  font list with every font installed on your computer, the size, bold, italic, underline, colour and alignment.
+  Double-click a box to edit its text again. *Format Selected Text Box…* (Ctrl+Shift+T) also sets line spacing, fill,
+  border, opacity and rotation.
+- **Edit existing text:** pick the Edit text tool (or Edit > Edit Selected Text), click a line, and type over it.
+- **Pictures:** pick the Image tool, drag a box and choose a file. Click the picture to select it, drag to move, drag
+  a corner to resize (hold Shift to stretch). Double-click (or right-click > Format picture) for exact size, rotation,
+  flip, crop, opacity, brightness, contrast, black and white and a border. Everything is re-made from the original,
+  which stays in the file.
 
 ## Organize pages and documents
 Rotate, delete, insert blank pages or pages from another file, extract, duplicate, move, reverse and crop pages

@@ -6,6 +6,7 @@ pyhanko==0.37.0
 pyhanko-certvalidator==0.32.1
 python-pkcs11==0.10.0
 pillow==12.3.0
+fonttools==4.68.0
 pyobjc-framework-Security==12.2.2; sys_platform == "darwin"
 pyobjc-framework-Vision==13.0; sys_platform == "darwin"
 pyobjc-framework-Quartz==13.0; sys_platform == "darwin"
