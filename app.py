@@ -402,6 +402,7 @@ class _Bridge(QObject):
     identities = Signal(list, list)     # identities, warnings — from the worker thread
     signed = Signal(str, str)           # destination path, signer name
     failed = Signal(str)
+    confirm_damage = Signal(str, str, str, list)    # temp copy, destination, signer name, signers it would invalidate
     validated = Signal(str, object)     # pdf path, verify.DocInfo
     ocr_progress = Signal(int, int)     # pages done, total
     ocr_done = Signal(object, str)      # {page: (words, dpi)}, error message
@@ -441,6 +442,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self._bridge.identities.connect(self._identities_ready)
         self._bridge.signed.connect(self._signed)
         self._bridge.failed.connect(self._sign_failed)
+        self._bridge.confirm_damage.connect(self._confirm_damage)
         self._bridge.validated.connect(self._validated)
         self.sig_infos = []
         self.doc_info = verify.DocInfo()
@@ -1249,9 +1251,10 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         saved = f"Saved as {os.path.basename(just[0])}. " if just else ""
         finder = (f"Show in {osutil.FILE_MANAGER}", self._reveal_current, "reveal")
         if info.locked:
-            self.show_banner("error" if not just else "success",
-                             f"{saved}<b>This document is locked.</b> {info.locked_by} locked it when signing. You can still "
-                             "sign it, but that will make their signature show as invalid.", *(finder if just else (None,)))
+            kind, text = verify.summary(info.signatures)
+            self.show_banner(kind, f"{saved}{text} <b>Locked for signing:</b> {info.locked_by} locked it, so further "
+                             "signatures aren't allowed. You can still sign, but that will make their signature "
+                             "show as invalid.", *(finder if just else (None,)))
             return
         empty = info.empty_fields
         field_note = ""
@@ -1933,7 +1936,6 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
                 appearance.current_profile())
         src = self.work.path            # includes any edits made in this session
         before = list(self.sig_infos) if self.doc_info is not None else None
-        has_unchosen = len(self.doc_info.empty_fields) > len(self._chosen_empty_fields())
         self._signing = True
         self.sign_btn.setText("Signing…")
         self.update_state()
@@ -1954,12 +1956,9 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
                 lockers = {i.signer or i.field_name for i in existing or [] if i.permission == verify.MDPPerm.NO_CHANGES}
                 broken = [b for b in broken if b not in lockers]
                 if broken:
-                    hint = ("Sign the empty signature field prepared in the document instead."
-                            if has_unchosen else
-                            "The earlier signer's settings don't allow new signature fields.")
-                    raise RuntimeError(
-                        "Nothing was saved. Adding your signature would invalidate the existing signature of "
-                        f"{', '.join(broken)}.\n\n{hint}")
+                    # the earlier signer's settings forbid this: let the user decide, the copy is kept aside
+                    self._bridge.confirm_damage.emit(tmp, dst, stamp.signer_name(ident.cert), broken)
+                    return
                 os.replace(tmp, dst)
                 self._bridge.signed.emit(dst, stamp.signer_name(ident.cert))
             except Exception as ex:
@@ -1980,6 +1979,26 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self._just_signed = (dst, name)
         self.open_pdf(dst, banner=False, confirm=False)
         self.show_banner("success", f"<b>Signed by {name}.</b> Checking the signature…")
+
+    def _confirm_damage(self, tmp, dst, name, broken):
+        who = ", ".join(broken)
+        box = QMessageBox(QMessageBox.Warning, "Earlier signature will be invalidated",
+                          f"The existing signature of {who} doesn't allow further signatures.", parent=self)
+        box.setInformativeText("If you sign anyway, your signature will be valid but theirs will show as invalid "
+                               "(\u201cchanged after signing\u201d) in PDF readers. Only continue if this is intended.")
+        go = box.addButton("Sign anyway", QMessageBox.DestructiveRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(box.button(QMessageBox.Cancel))
+        box.exec()
+        if box.clickedButton() is go:
+            try:
+                os.replace(tmp, dst)
+            except OSError as ex:
+                return self._sign_failed(str(ex))
+            return self._signed(dst, name)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        self._sign_done()
 
     def _sign_failed(self, msg):
         self._sign_done()

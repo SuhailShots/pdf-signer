@@ -2,6 +2,16 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.7.8 - 2026-12-08
+
+### Changed
+- A document locked by an earlier signer now shows "Locked for signing" in the same banner as the signature check
+  ("Signed and all signatures are valid"), instead of replacing it.
+
+### Fixed
+- Signing a document whose earlier signer restricts later changes (but without the full lock) no longer ends in
+  "Nothing was saved". The app warns which signature will become invalid and offers *Sign anyway*.
+
 ## 1.7.7 - 2026-11-03
 
 ### Changed
