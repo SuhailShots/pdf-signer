@@ -1,6 +1,6 @@
 # PDF Signer
 
-Developed by Suhail Sheikh.
+Please note that this is a Vibe Coded App using claude. There might be issues with it which I might not have noticed.
 
 A PDF reader for **macOS and Windows** that signs documents with a USB token (ProxKey, HyperPKI/HYP2003,
 ePass2003, eMudhra, SafeNet…) or a certificate from the system store, at the places you choose, and checks
