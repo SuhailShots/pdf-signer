@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+import docextra
 import docops
 import editdialogs as dlg
 import ocr
@@ -195,6 +196,114 @@ class DocActionsMixin:
         docops.new_from_template(path, name)
         self.open_pdf(path, confirm=False)
         self._untitled = path
+
+    # ───────────────────────────── writer, compare, export, checks ─────────────────────────────
+    def new_document_action(self):
+        import writer
+        self._writer = writer.WriterWindow(self)
+        self._writer.pdf_created.connect(lambda p: self.open_pdf(p, confirm=True))
+        self._writer.show()
+
+    def office_import_action(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Create PDF from an Office file", "", docextra.OFFICE_TYPES)
+        if not path:
+            return
+        out = self._ask_save("Save the PDF as", os.path.splitext(os.path.basename(path))[0] + ".pdf")
+        if not out:
+            return
+        try:
+            from PySide6.QtGui import QGuiApplication
+            QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                docextra.office_to_pdf(path, out)
+            finally:
+                QGuiApplication.restoreOverrideCursor()
+        except Exception as ex:
+            return QMessageBox.warning(self, "Create PDF", str(ex))
+        self._done(f"Created {os.path.basename(out)}.", out, open_it=True)
+
+    def export_office_action(self, kind):
+        ext, name = {"docx": (".docx", "Word"), "xlsx": (".xlsx", "Excel"), "pptx": (".pptx", "PowerPoint")}[kind]
+        out = self._ask_save(f"Export to {name}", "{base}" + ext, f"{name} (*{ext})")
+        if not out:
+            return
+        try:
+            {"docx": docextra.export_docx, "xlsx": docextra.export_xlsx, "pptx": docextra.export_pptx}[kind](self.doc, out)
+        except Exception as ex:
+            return QMessageBox.critical(self, f"Export to {name}", str(ex))
+        note = {"docx": "Text and headings are editable; scanned pages are kept as pictures.",
+                "xlsx": "Each table became a sheet (or one sheet of text if none were found).",
+                "pptx": "Each page is a slide picture; its text is in the notes."}[kind]
+        self._done(f"Saved {os.path.basename(out)}. {note} The layout is approximate.", out)
+
+    def compare_action(self):
+        other, _ = QFileDialog.getOpenFileName(self, "Compare this document with…", os.path.dirname(self.path or ""),
+                                               "PDF documents (*.pdf)")
+        if not other:
+            return
+        try:
+            old = pymupdf.open(other)
+            if old.needs_pass:
+                return QMessageBox.information(self, "Compare", "That file is password protected.")
+            res = docextra.compare_documents(old, self.doc)
+        except Exception as ex:
+            return QMessageBox.critical(self, "Compare", str(ex))
+        lines = [f"Older: {os.path.basename(other)} ({res.pages_old} pages)",
+                 f"This document: {os.path.basename(self.path or 'untitled')} ({res.pages_new} pages)", ""]
+        if res.identical:
+            lines.append("The text is identical.")
+        for d in res.diffs:
+            lines.append(f"Page {d.page + 1}: {len(d.added)} word(s) added or changed, {len(d.removed)} removed")
+        box = QMessageBox(self)
+        box.setWindowTitle("Compare documents")
+        box.setText("\n".join(lines))
+        mark = box.addButton("Highlight changes", QMessageBox.AcceptRole) if res.diffs else None
+        box.addButton("Close", QMessageBox.RejectRole)
+        box.exec()
+        if mark is not None and box.clickedButton() is mark:
+            self.edit("Highlight changes", lambda d: docextra.mark_changes(d, res),
+                      pages=[d.page for d in res.diffs if d.page < len(self.doc)])
+
+    def encrypt_certificate_action(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose the recipients' certificates", "",
+                                                "Certificates (*.cer *.crt *.pem *.der)")
+        if not paths:
+            return
+        out = self._ask_save("Save the encrypted copy as", "{base} (encrypted).pdf")
+        if not out:
+            return
+        try:
+            src = self.work.path if self.work else self.path
+            if self.work and self.work.dirty:
+                src = os.path.join(tempfile.mkdtemp(prefix="pdfsigner_enc_"), "src.pdf")
+                self.doc.save(src)
+            n = docextra.encrypt_for_certificates(src, out, paths)
+        except Exception as ex:
+            return QMessageBox.critical(self, "Encrypt", str(ex))
+        self._done(f"Saved {os.path.basename(out)}, readable only by the owner(s) of {n} certificate(s). "
+                   "Open it in Adobe Acrobat or another reader that holds the private key; PDF Signer cannot "
+                   "open certificate-encrypted files.", out)
+
+    def _report(self, title, rows, fix=None):
+        icon = {docextra.OK: "\u2714", docextra.WARN: "\u26A0", docextra.FAIL: "\u2716", docextra.INFO: "\u2022"}
+        text = "\n".join(f"{icon[r[0]]}  {r[1]}" + (f": {r[2]}" if r[2] else "") for r in rows)
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(text)
+        fixbtn = box.addButton("Fix what can be fixed", QMessageBox.AcceptRole) if fix else None
+        box.addButton("Close", QMessageBox.RejectRole)
+        box.exec()
+        return fixbtn is not None and box.clickedButton() is fixbtn
+
+    def accessibility_action(self):
+        rows = docextra.check_accessibility(self.doc)
+        fixable = any(r[3] for r in rows if r[0] != docextra.OK)
+        if self._report("Accessibility check", rows, fix=fixable):
+            title = os.path.splitext(os.path.basename(self.path or "Document"))[0]
+            self.edit("Fix accessibility", lambda d: docextra.fix_accessibility(d, title=title))
+
+    def preflight_action(self):
+        self._report("Print preflight", docextra.preflight(self.doc, self.path))
 
     # ───────────────────────────── whole-document operations ─────────────────────────────
     def new_blank_action(self):
@@ -689,7 +798,9 @@ class DocActionsMixin:
         tm = nw.addMenu("From Template")
         for t in docops.TEMPLATES:
             tm.addAction(t, lambda t=t: self.template_action(t))
+        add(nw, "Document (Word-style)…", self.new_document_action, "Ctrl+Alt+N")
         add(nw, "From Images…", self.images_to_pdf_action)
+        add(nw, "From Office File…", self.office_import_action)
         add(nw, "Combine Files…", self.merge_action)
         add(f, "Open…", self.open_dialog, QKeySequence.Open)
         self.recent_menu = f.addMenu("Open Recent")
@@ -704,6 +815,10 @@ class DocActionsMixin:
         add(ex, "Text (.txt)…", lambda: self.export_text_action("txt"), doc=True)
         add(ex, "Web Page (.html)…", lambda: self.export_text_action("html"), doc=True)
         add(ex, "Embedded Pictures…", self.extract_embedded_action, doc=True)
+        ex.addSeparator()
+        add(ex, "Word (.docx)…", lambda: self.export_office_action("docx"), doc=True)
+        add(ex, "Excel (.xlsx)…", lambda: self.export_office_action("xlsx"), doc=True)
+        add(ex, "PowerPoint (.pptx)…", lambda: self.export_office_action("pptx"), doc=True)
         add(f, "Reduce File Size…", self.optimize_action, doc=True)
         add(f, "Document Properties…", self.properties_action, "Ctrl+D", doc=True)
         f.addSeparator()
@@ -776,6 +891,10 @@ class DocActionsMixin:
         add(o, "Move Down", lambda: self.move_pages_action("down"), doc=True)
         add(o, "Reverse Order", self.reverse_action, doc=True)
         add(o, "Crop Pages…", self.crop_action, doc=True)
+        o.addSeparator()
+        add(o, "Compare with Another PDF…", self.compare_action, doc=True)
+        add(o, "Check Accessibility…", self.accessibility_action, doc=True)
+        add(o, "Print Preflight…", self.preflight_action, doc=True)
 
         c = mb.addMenu("Comment")
         for tid in ("highlight", "underline", "strikeout", "squiggly", "note", "draw", "rect", "ellipse", "line",
@@ -793,6 +912,7 @@ class DocActionsMixin:
 
         p = mb.addMenu("Protect")
         add(p, "Protect with Password…", self.protect_action, doc=True)
+        add(p, "Encrypt with Certificate…", self.encrypt_certificate_action, doc=True)
         self.act_unprotect = add(p, "Save Copy Without Password…", self.unprotect_action)
         p.addSeparator()
         modal(p, "Redact Area", "protect", "redact", doc=True)
@@ -818,6 +938,10 @@ class DocActionsMixin:
         about.setMenuRole(QAction.AboutRole)
         about.triggered.connect(self.show_about)
         h.addAction(about)
+        h.addSeparator()
+        h.addAction("Project Website", lambda: __import__("webbrowser").open("https://github.com/SuhailShots/pdf-signer"))
+        h.addAction("Report a Problem", lambda: __import__("webbrowser").open(
+            "https://github.com/SuhailShots/pdf-signer/issues"))
         self._rebuild_recent()
 
     def toggle_fullscreen(self):

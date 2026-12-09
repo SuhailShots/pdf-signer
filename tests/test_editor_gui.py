@@ -202,6 +202,10 @@ w.markup_selection("squiggly")
 assert len(annots("Underline")) == 1 and len(annots("StrikeOut")) == 1 and len(annots("Squiggly")) == 1
 drag(word_pos(0, "Payment", 1, 0.1), word_pos(0, "Payment", 1, 0.9))
 w.comment_on_selection()
+assert w._inline is not None and w._inline["mode"] == "markup", "the comment is typed on the page"
+w._inline["edit"].insertPlainText(answers["text"])
+w.commit_inline()
+assert wait_for(lambda: any(a["text"] for a in annots("Highlight")))
 hl = [a for a in annots("Highlight") if a["text"]]
 assert hl and hl[0]["text"] == "Reviewed by Suhail", annots()
 ok("underline, strikethrough, squiggly, highlight with a comment")
@@ -209,6 +213,10 @@ ok("underline, strikethrough, squiggly, highlight with a comment")
 # ───────────── other annotation tools ─────────────
 w.set_tool("note")
 click(vp(0, 505, 575))
+assert w._inline is not None and w._inline["mode"] == "note", "the note is typed on the page"
+w._inline["edit"].insertPlainText(answers["text"])
+w.commit_inline()
+assert wait_for(lambda: len(annots("Text")) == 1)
 assert len(annots("Text")) == 1 and annots("Text")[0]["text"] == "Reviewed by Suhail"
 assert w.tool == "select", "one-shot tools should return to Select"
 ok("sticky note")
@@ -272,6 +280,9 @@ assert opened == ["https://example.com/terms"], opened
 ok("a link opens in the browser")
 
 click(vp(2, 150, 662))
+assert w._inline is not None and w._inline["mode"] == "field", "the field is filled on the page"
+w._inline["edit"].insertPlainText(answers["text"])
+w.commit_inline()
 assert wait_for(lambda: any(x["value"] == "Reviewed by Suhail" for x in docops.list_widgets(w.doc[2])))
 click(vp(2, 82, 700))
 wait_for(lambda: False, 0.3)
@@ -382,7 +393,9 @@ ok("password-protected file asks for its password")
 # ───────────── unsaved changes are never silently lost ─────────────
 w.set_tool("note")
 click(vp(0, 400, 640))
-assert w.work.dirty
+w._inline["edit"].insertPlainText("A note")
+w.commit_inline()
+assert wait_for(lambda: w.work.dirty)
 asked = []
 w.confirm_discard = lambda: (asked.append(1), False)[1]
 w.open_pdf(SRC)

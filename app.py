@@ -2071,13 +2071,8 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         super().closeEvent(e)
 
     def show_about(self):
-        box = QMessageBox(self)
-        box.setWindowTitle(f"About {APP_NAME}")
-        box.setIconPixmap(icons.logo(64))
-        box.setText(f"<h3 style='margin-bottom:2px'>{APP_NAME}</h3>Version {APP_VERSION}")
-        box.setInformativeText(f"View PDFs and sign them with USB token or {certstore.STORE_NAME} certificates."
-                               f"<br><br>Developed by <b>{APP_AUTHOR}</b>")
-        box.exec()
+        from aboutdlg import AboutDialog
+        AboutDialog(self).exec()
 
 
 class SignerApp(QApplication):

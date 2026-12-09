@@ -43,8 +43,9 @@ as in other readers. The **Snapshot** tool copies an area as a picture.
   lists everything; double-click to edit, Delete to remove.
 - **Edit text:** select text → *Edit Selected Text…* replaces it (the old text is removed from the file).
 - **Redact:** mark areas or search for text, then *Edit → Apply Redactions* removes the content for good.
-- **Forms:** click a field to fill it in; *Comment → Add a form field* creates text boxes, check boxes and drop-downs;
-  *Flatten Form Fields* locks the answers in.
+- **Forms:** click a field and type right on the page (Enter finishes; drop-downs open a menu at the field);
+  *Insert → Form Field* creates text boxes, check boxes and drop-downs; *Protect → Flatten Form Fields* locks the
+  answers in. Sticky notes and comments on selected text are typed on the page too.
 - **Undo/redo** for every change. Nothing touches the original until you **Save**; unsaved changes are never lost
   silently.
 
@@ -58,6 +59,25 @@ as in other readers. The **Snapshot** tool copies an area as a picture.
   a corner to resize (hold Shift to stretch). Double-click (or right-click > Format picture) for exact size, rotation,
   flip, crop, opacity, brightness, contrast, black and white and a border. Everything is re-made from the original,
   which stays in the file.
+
+## Write a new document
+*File → New → Document (Word-style)…* opens a writer with Word-style **Home**, **Insert** and **Layout** tabs and menus:
+styles (Title, Headings, Quote, Code), any installed font and size, bold, italic, underline, strikethrough,
+sub/superscript, colour, highlight, alignment, lists, indent, line spacing, tables, pictures, links, page breaks, page
+size, orientation, margins, header, footer, page numbers and find/replace. *Create PDF* embeds the fonts and opens the
+result so you can sign it. Drafts save as HTML and can be reopened. Other ways to start: *File → New* → Blank PDF,
+From Template (letter, invoice, meeting minutes, fax cover), From Images, Combine Files, From Office File (needs the
+free LibreOffice).
+
+## Check and protect
+- *Document → Compare with Another PDF…* lists the words added or removed per page and can highlight the changes.
+- *Document → Check Accessibility…* checks title, language, tags, real text, bookmarks and form descriptions and fixes
+  title and language for you. *Print Preflight…* checks fonts, picture resolution, page sizes and live comments.
+  (Tagging a document's structure has to be done by the program that made it.)
+- *Protect → Encrypt with Certificate…* encrypts for the owners of the certificates you pick (.cer, .crt, .pem). Open
+  the result in Acrobat or another reader that holds the private key; PDF Signer itself cannot open such files.
+- *File → Export* also writes Word, Excel and PowerPoint files. The layout is approximate: text and headings stay
+  editable in Word, tables become Excel sheets, each page becomes a slide with its text in the notes.
 
 ## Organize pages and documents
 Rotate, delete, insert blank pages or pages from another file, extract, duplicate, move, reverse and crop pages

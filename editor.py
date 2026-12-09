@@ -906,12 +906,7 @@ class EditorMixin:
             opacity=self.annot_opacity / 100, author=self.author))
 
     def place_note(self, idx, pt):
-        text = dlg.ask_text(self, "Sticky note", "Note:", "", multiline=True)
-        if text is None:
-            return
-        pp = self._to_page_point(idx, pt)
-        self.add_annotation("Add note", idx, lambda doc: docops.add_note(
-            doc[idx], (pp.x, pp.y), text, color=self.tool_color("note"), author=self.author))
+        self.start_inline_note(idx, pt, self._to_page_point(idx, pt))
 
     def copy_area(self, idx, prect):
         page = self.doc[idx]
@@ -952,19 +947,27 @@ class EditorMixin:
         kind, xref = w["kind"], w["xref"]
         cur = w["value"]
         if kind == "text":
-            v = dlg.ask_text(self, "Fill in", w["name"] or "Value:", cur if cur else "", multiline=w["multiline"])
-            if v is not None:
-                self.edit("Fill in form", lambda d: docops.set_widget_value(d[idx], xref, v), pages=[idx])
+            rect = docops.page_to_displayed(self.doc[idx], w["rect"])
+            self.start_inline_field(idx, rect, w)
         elif kind in ("checkbox", "radio"):
             on = str(cur) not in ("Off", "", "None", "False")
             self.edit("Fill in form", lambda d: docops.set_widget_value(d[idx], xref, not on if kind == "checkbox" else True),
                       pages=[idx])
         elif kind in ("combobox", "listbox") and w["choices"]:
             choices = [str(c[0] if isinstance(c, (list, tuple)) else c) for c in w["choices"]]
-            v, ok = QInputDialog.getItem(self, "Choose", w["name"] or "Option:", choices,
-                                         max(0, choices.index(str(cur))) if str(cur) in choices else 0, False)
-            if ok:
-                self.edit("Fill in form", lambda d: docops.set_widget_value(d[idx], xref, v), pages=[idx])
+            menu = QMenu(self)                      # a drop-down right at the field, not a dialog
+            for c in choices:
+                a = menu.addAction(c)
+                a.setCheckable(True)
+                a.setChecked(c == str(cur))
+                a.triggered.connect(lambda _=False, v=c: self.edit(
+                    "Fill in form", lambda d: docops.set_widget_value(d[idx], xref, v), pages=[idx]))
+            r = docops.page_to_displayed(self.doc[idx], w["rect"])
+            z = self.zoom_built
+            item = self.page_items[idx]
+            gp = self.view.mapToGlobal(self.view.mapFromScene(item.mapToScene(r.x0 * z, r.y1 * z)))
+            self._choice_menu = menu                # kept alive while it is open
+            menu.popup(gp)
 
     # ───────────────────────────── selected comment ─────────────────────────────
     MOVABLE = ("FreeText", "Stamp", "Square", "Circle")
@@ -1147,10 +1150,7 @@ class EditorMixin:
         a = docops.annot_by_xref(page, xref)
         if a is None:
             return
-        cur = a.info.get("content", "")
-        text = dlg.ask_text(self, "Comment", "Text:", cur, multiline=True)
-        if text is not None:
-            self.edit("Edit comment", lambda d: docops.set_annot_text(d[idx], xref, text), pages=[idx])
+        self.start_inline_comment(idx, xref)
 
     def delete_selected(self):
         """Delete the selected comment, or else the selected signature fields."""
@@ -1238,9 +1238,17 @@ class EditorMixin:
     def comment_on_selection(self):
         if self.selection.empty():
             return
-        text = dlg.ask_text(self, "Comment", "Comment on the selected text:", "", multiline=True)
-        if text:
-            self.markup_selection("highlight", comment=text)
+        per_page = self.selection.page_rects(self.text_for, lambda i: self.doc[i])
+        if len(per_page) != 1:
+            return QMessageBox.information(self, "Comment", "Select text on a single page to comment on it.")
+        (pno, rects), = per_page.items()
+        page = self.doc[pno]
+        area = pymupdf.Rect(rects[0])
+        for r in rects[1:]:
+            area |= r
+        shown = docops.page_to_displayed(page, area)
+        self.clear_selection()
+        self.start_inline_markup(pno, per_page, shown)
 
     def redact_selection(self):
         per_page = self.selection.page_rects(self.text_for, lambda i: self.doc[i])

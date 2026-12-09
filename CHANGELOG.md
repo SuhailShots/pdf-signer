@@ -2,6 +2,32 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.9.0 - 2026-12-09
+
+### Added
+- **Word-style document writer** (*File → New → Document*): Home, Insert and Layout tabs and menus with styles
+  (Title, Headings, Quote, Code), any installed font, size, bold, italic, underline, strikethrough, sub/superscript,
+  colour, highlight, alignment, bulleted and numbered lists, indent, line spacing, tables, pictures, links, page
+  breaks, horizontal lines, page size, orientation, margins, header and footer, page numbers and find/replace.
+  *Create PDF* embeds the fonts and opens the result.
+- **Compare with Another PDF** (word-level differences per page, optional highlighting of what changed).
+- **Encrypt with Certificate** (only the holders of the recipients' private keys can open the file).
+- **Export to Word, Excel and PowerPoint**, and **New from Office File** (needs LibreOffice installed).
+- **Check Accessibility** (title, language, tags, real text, bookmarks, form descriptions) with a one-click fix for
+  title, language and window title; **Print Preflight** (fonts, image resolution, page sizes, live comments,
+  encryption).
+- A fuller **About** window (features, credits with versions and licences, system information to copy) and
+  *Project Website* and *Report a Problem* in the Help menu.
+- A test that runs every menu option and toolbar button (`tests/test_all_options.py`).
+
+### Changed
+- **Typing on the page instead of pop-ups:** text form fields are filled in place (Enter finishes), drop-down
+  fields open a menu at the field, and sticky notes, comments on selected text and edits of existing comments are
+  typed right on the page. Nothing is added when nothing is typed.
+
+### Fixed
+- Text being typed on the page could be closed by the formatting strip appearing and the page re-fitting.
+
 ## 1.8.0 - 2026-12-09
 
 ### Added
