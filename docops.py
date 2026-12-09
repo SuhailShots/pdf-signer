@@ -248,6 +248,103 @@ def new_blank_pdf(path, pages=1, size="A4"):
     d.close()
 
 
+# ───────────────────────────── templates ─────────────────────────────
+
+TEMPLATES = ["Letter", "Invoice", "Meeting Minutes", "Fax Cover Sheet"]
+
+
+def _label(page, x, y, text, size=10, bold=False, color=(0.25, 0.25, 0.25)):
+    page.insert_text((x, y), text, fontsize=size, color=color, fontname="hebo" if bold else "helv")
+
+
+def _field(page, x0, y0, x1, y1, name, multiline=False):
+    w = pymupdf.Widget()
+    w.rect = pymupdf.Rect(x0, y0, x1, y1)
+    w.field_name = name
+    w.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    w.field_flags = pymupdf.PDF_TX_FIELD_IS_MULTILINE if multiline else 0
+    w.text_fontsize = 11
+    w.border_color = (0.75, 0.75, 0.75)
+    w.fill_color = (0.97, 0.98, 1)
+    page.add_widget(w)
+
+
+def new_from_template(path, name, size="A4"):
+    """A one-page PDF with fillable fields, laid out like a common business document."""
+    if name not in TEMPLATES:
+        raise ValueError(f"Unknown template: {name}")
+    d = pymupdf.open()
+    pg = d.new_page(width=PAGE_SIZES[size][0], height=PAGE_SIZES[size][1])
+    W, H, m = pg.rect.width, pg.rect.height, 56
+    right = W - m
+
+    def rule(y):
+        pg.draw_line((m, y), (right, y), color=(0.7, 0.7, 0.7), width=0.8)
+
+    def row(y, label, field, x_field=m + 90, x_end=right, h=20):
+        _label(pg, m, y + 14, label)
+        _field(pg, x_field, y, x_end, y + h, field)
+
+    if name == "Letter":
+        _field(pg, m, m, right, m + 22, "sender_name")
+        _field(pg, m, m + 28, right, m + 62, "sender_address", True)
+        rule(m + 72)
+        row(m + 90, "Date", "date", x_end=m + 250)
+        _field(pg, m, m + 128, m + 280, m + 190, "recipient_address", True)
+        row(m + 210, "Subject", "subject")
+        _field(pg, m, m + 250, right, H - 150, "body", True)
+        _label(pg, m, H - 120, "Yours sincerely,", 11, False, (0, 0, 0))
+        pg.draw_line((m, H - 70), (m + 200, H - 70), color=(0.4, 0.4, 0.4), width=0.8)
+        _field(pg, m, H - 96, m + 200, H - 74, "sign_name")
+    elif name == "Invoice":
+        _label(pg, m, m + 10, "INVOICE", 26, True, (0.1, 0.2, 0.45))
+        _label(pg, right - 260, m + 14, "Invoice no.")
+        _field(pg, right - 170, m, right, m + 20, "invoice_no")
+        _label(pg, right - 260, m + 44, "Date")
+        _field(pg, right - 170, m + 30, right, m + 50, "invoice_date")
+        _label(pg, m, m + 76, "Bill to", 10, True)
+        _field(pg, m, m + 84, m + 240, m + 146, "bill_to", True)
+        y = m + 170
+        pg.draw_rect((m, y, right, y + 22), color=None, fill=(0.1, 0.2, 0.45))
+        for x, t in ((m + 6, "Description"), (right - 230, "Qty"), (right - 170, "Price"), (right - 90, "Amount")):
+            _label(pg, x, y + 15, t, 10, True, (1, 1, 1))
+        for i in range(8):
+            yy = y + 26 + i * 26
+            _field(pg, m, yy, right - 240, yy + 22, f"item{i + 1}_desc")
+            _field(pg, right - 235, yy, right - 180, yy + 22, f"item{i + 1}_qty")
+            _field(pg, right - 175, yy, right - 100, yy + 22, f"item{i + 1}_price")
+            _field(pg, right - 95, yy, right, yy + 22, f"item{i + 1}_amount")
+        yy = y + 26 + 8 * 26 + 10
+        _label(pg, right - 170, yy + 14, "Total", 11, True, (0, 0, 0))
+        _field(pg, right - 95, yy, right, yy + 22, "total")
+        _label(pg, m, yy + 50, "Notes", 10, True)
+        _field(pg, m, yy + 58, right, yy + 120, "notes", True)
+    elif name == "Meeting Minutes":
+        _label(pg, m, m + 8, "Meeting minutes", 22, True, (0.1, 0.2, 0.45))
+        rule(m + 20)
+        row(m + 36, "Meeting", "meeting")
+        row(m + 64, "Date and time", "when")
+        row(m + 92, "Location", "where")
+        row(m + 120, "Attendees", "attendees", h=44)
+        _label(pg, m, m + 190, "Agenda", 11, True, (0, 0, 0))
+        _field(pg, m, m + 198, right, m + 300, "agenda", True)
+        _label(pg, m, m + 322, "Discussion and decisions", 11, True, (0, 0, 0))
+        _field(pg, m, m + 330, right, m + 520, "discussion", True)
+        _label(pg, m, m + 542, "Action items (who, what, by when)", 11, True, (0, 0, 0))
+        _field(pg, m, m + 550, right, H - m, "actions", True)
+    else:
+        _label(pg, m, m + 8, "FAX COVER SHEET", 24, True, (0.1, 0.2, 0.45))
+        rule(m + 20)
+        for i, (lab, key) in enumerate((("To", "to"), ("Fax / phone", "to_fax"), ("From", "from"),
+                                        ("Fax / phone", "from_fax"), ("Date", "date"), ("Pages", "pages"),
+                                        ("Subject", "subject"))):
+            row(m + 36 + i * 30, lab, key)
+        _label(pg, m, m + 270, "Message", 11, True, (0, 0, 0))
+        _field(pg, m, m + 280, right, m + 520, "message", True)
+    d.save(path)
+    d.close()
+
+
 # ───────────────────────────── content: watermark, header/footer, numbers ─────────────────────────────
 
 def _put_text(page, displayed_rect, text, fontsize, color, align=0, overlay=True, opacity=1.0):
@@ -315,6 +412,22 @@ def add_page_numbers(doc, position="bottom-center", fmt="{page}", pages=None, fo
     blank = ("", "", "")
     add_header_footer(doc, header=cells if top else blank, footer=blank if top else cells, pages=pages,
                       fontsize=fontsize, start=start, margin=margin, color=color)
+
+
+def add_bates(doc, prefix="", suffix="", start=1, digits=6, position="bottom-right", pages=None, fontsize=10,
+              margin=36, color=(0, 0, 0)):
+    """Bates numbers (e.g. ACME-000001) in a corner of each page. The number counts through the whole
+    document, so a number stays tied to its page even when only some pages are stamped."""
+    top = position.startswith("top")
+    col = {"left": 0, "center": 1, "right": 2}[position.split("-")[1]]
+    for i in (range(len(doc)) if pages is None else pages):
+        p = doc[i]
+        w, h = p.rect.width, p.rect.height
+        band = fontsize * 1.8
+        third = (w - 2 * margin) / 3
+        y0 = margin / 2 if top else h - margin / 2 - band
+        rect = pymupdf.Rect(margin + col * third, y0, margin + (col + 1) * third, y0 + band)
+        _put_text(p, rect, f"{prefix}{start + i:0{digits}d}{suffix}", fontsize, color, align=col)
 
 
 def set_page_background(doc, color, pages=None):

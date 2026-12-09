@@ -2,6 +2,21 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.8.0 - 2026-12-09
+
+### Added
+- *Bates numbering*, *Page Background* and *File → New → From Template* (letter, invoice, meeting minutes, fax cover
+  sheet, all with fillable fields).
+
+### Changed
+- **Menus grouped by task:** File, Edit, View, Insert, Document, Comment, Protect, Sign, Help. Watermark, header and
+  footer, page numbers and Bates numbering moved to *Insert*; page operations to *Document*; password, redaction,
+  flattening and hidden-information removal to *Protect*; *Verify All Signatures* and *Signature Appearance* to *Sign*.
+- **Mode tabs** (Comment, Edit, Forms, Sign, Protect) in the header. The toolbar shows only the active mode's tools,
+  with labels on the main ones. Choosing a tool from a menu or shortcut switches to its mode.
+- Page navigation, zoom and rotate moved to the status bar at the bottom, saving a full toolbar row of height.
+- The duplicate *Sign* button on the left rail is gone; the Sign tab opens the signing panel.
+
 ## 1.7.8 - 2026-12-08
 
 ### Changed

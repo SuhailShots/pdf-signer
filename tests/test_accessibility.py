@@ -82,7 +82,7 @@ w.set_tool("text")
 app.processEvents()
 check(all(wd >= 36 and ht >= 36 for wd, ht in [(b.width(), b.height()) for b in (w.fmt_bold, w.fmt_italic, w.fmt_under, *w.fmt_aligns.values())]),
       "text formatting buttons are at least 36 px")
-check(all(b.width() >= 72 and b.height() >= 56 for b in [w.rail_sign, *w.rail_tabs, w.rail_find]), "rail buttons are large")
+check(all(b.width() >= 72 and b.height() >= 56 for b in [*w.rail_tabs, w.rail_find]), "rail buttons are large")
 check(w.minimumSizeHint().width() <= 1300, f"the window fits a 1366 px screen with everything open ({w.minimumSizeHint().width()} px)")
 
 print("\n%d failure(s)" % len(fails))

@@ -86,6 +86,11 @@ QLabel#Small {{ color: {t['muted']}; font-size: 12px; }}
 #AppTitle {{ font-size: 15px; font-weight: 650; }}
 #DocTitle {{ color: {t['muted']}; font-size: 13px; }}
 #Divider {{ background: {t['border']}; min-width: 1px; max-width: 1px; }}
+QToolButton#ModeTab {{ padding: 6px 14px; border-radius: 8px; font-weight: 500; color: {t['muted']}; }}
+QToolButton#ModeTab:checked {{ background: {t['accent_soft']}; color: {t['text']}; font-weight: 600; }}
+QStatusBar {{ background: {t['surface']}; border-top: 1px solid {t['border']}; }}
+QStatusBar::item {{ border: none; }}
+#StatusNav {{ background: transparent; }}
 #Toolbar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
 
 QToolButton {{ background: transparent; border: none; border-radius: 7px; padding: 5px; }}

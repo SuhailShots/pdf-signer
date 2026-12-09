@@ -51,6 +51,11 @@ TOOLS = {
     "formfield": ("form", "Add a form field"),
     "field": ("field", "Place a signature field (F)"),
 }
+MODES = [("comment", "Comment"), ("edit", "Edit"), ("forms", "Forms"), ("sign", "Sign"), ("protect", "Protect")]
+TOOL_MODE = {"highlight": "comment", "underline": "comment", "strikeout": "comment", "squiggly": "comment",
+             "note": "comment", "draw": "comment", "rect": "comment", "ellipse": "comment", "line": "comment",
+             "arrow": "comment", "stamp": "comment", "edittext": "edit", "text": "edit", "image": "edit",
+             "link": "edit", "snapshot": "edit", "formfield": "forms", "field": "sign", "redact": "protect"}
 MARKUP_TOOLS = {"highlight", "underline", "strikeout", "squiggly"}
 TEXT_TOOLS = {"select", "edittext"} | MARKUP_TOOLS
 RUBBER_TOOLS = {"text", "rect", "ellipse", "line", "arrow", "stamp", "redact", "image", "link", "snapshot",
@@ -192,7 +197,7 @@ class EditorMixin:
         v = QVBoxLayout(box)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        v.addWidget(self._nav_bar())
+        self.nav_bar = self._nav_bar()           # placed in the status bar at the bottom of the window
         v.addWidget(self._tool_bar())
         v.addWidget(self._format_bar())
         return box
@@ -213,25 +218,18 @@ class EditorMixin:
     def _nav_bar(self):
         from PySide6.QtWidgets import QComboBox
         bar = QWidget()
-        bar.setObjectName("Toolbar")
-        bar.setFixedHeight(46)
+        bar.setObjectName("StatusNav")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(10, 0, 10, 0)
-        lay.setSpacing(4)
+        lay.setContentsMargins(6, 0, 6, 0)
+        lay.setSpacing(2)
         # The two side panels are opened from the icon rail on the left; these buttons only carry their state.
         self.btn_thumbs = self._tool("sidebar", "Side panel: pages, bookmarks, comments, signatures", checkable=True)
         self.btn_thumbs.setParent(bar)
         self.btn_thumbs.hide()
         self.btn_thumbs.toggled.connect(lambda on: (self.left.setVisible(on), self._sync_rail()))
-        self.btn_save = self._tool("save", "Save (⌘S)", self.save)
-        self.btn_undo = self._tool("undo", "Undo (⌘Z)", self.undo)
-        self.btn_redo = self._tool("redo", "Redo (⇧⌘Z)", self.redo)
         self.btn_find = self._tool("search", "Find (⌘F)", self.show_find)
         self.btn_find.setParent(bar)                  # Find lives on the left rail; ⌘F still works
         self.btn_find.hide()
-        for b in (self.btn_save, self.btn_undo, self.btn_redo):
-            lay.addWidget(b)
-        lay.addStretch(1)
         self.btn_prev = self._tool("chev_left", "Previous page", lambda: self.go_to_page(self.current_page - 1))
         self.page_edit = QLineEdit("0")
         self.page_edit.setObjectName("PageEdit")
@@ -261,7 +259,6 @@ class EditorMixin:
         lay.addSpacing(8)
         lay.addWidget(self.btn_rot_l)
         lay.addWidget(self.btn_rot_r)
-        lay.addStretch(1)
         self.btn_panel = self._tool("panel", "Signing panel", checkable=True)
         self.btn_panel.setParent(bar)
         self.btn_panel.hide()
@@ -291,20 +288,44 @@ class EditorMixin:
             lay.addWidget(f)
             lay.addSpacing(5)
 
+        self.btn_save = self._tool("save", "Save (⌘S)", self.save)
+        self.btn_undo = self._tool("undo", "Undo (⌘Z)", self.undo)
+        self.btn_redo = self._tool("redo", "Redo (⇧⌘Z)", self.redo)
+        for b in (self.btn_save, self.btn_undo, self.btn_redo):
+            lay.addWidget(b)
+        sep()
         self.btn_select = tool_btn("select")
         lay.addWidget(self.btn_select)
         lay.addWidget(tool_btn("hand"))
         sep()
-        for t in ("highlight", "underline", "strikeout", "squiggly", "note", "text", "edittext", "draw"):
-            lay.addWidget(tool_btn(t))
-        # shapes and stamps are menus
+
+        # Each mode has its own group of tools; only the active mode's group is shown.
+        self.mode_groups = {}
+
+        def group(mode):
+            g = QWidget()
+            gl = QHBoxLayout(g)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(2)
+            self.mode_groups[mode] = g
+            lay.addWidget(g)
+            return gl
+
+        def action_btn(gl, icon, text, tip, slot):
+            b = self._tool(icon, tip, slot, text=text)
+            gl.addWidget(b)
+            return b
+
+        g = group("comment")
+        for t in ("highlight", "underline", "strikeout", "squiggly", "note", "draw"):
+            g.addWidget(tool_btn(t))
         self.shapes_btn = self._menu_tool("shapes", "Shapes: rectangle, ellipse, line, arrow")
         menu = QMenu(self.shapes_btn)
         for kind, name in SHAPES:
             act = menu.addAction(name)
             act.triggered.connect(lambda _=False, k=kind: self.pick_shape(k))
         self.shapes_btn.setMenu(menu)
-        lay.addWidget(self.shapes_btn)
+        g.addWidget(self.shapes_btn)
         self.stamp_btn = self._menu_tool("stamp", "Stamp")
         smenu = QMenu(self.stamp_btn)
         for name in docops.STAMPS:
@@ -312,16 +333,42 @@ class EditorMixin:
         smenu.addSeparator()
         smenu.addAction("Image stamp…").triggered.connect(self.pick_image_stamp)
         self.stamp_btn.setMenu(smenu)
-        lay.addWidget(self.stamp_btn)
-        sep()
-        for t in ("redact", "image", "link", "snapshot"):
-            lay.addWidget(tool_btn(t))
-        sep()
+        g.addWidget(self.stamp_btn)
+
+        g = group("edit")
+        g.addWidget(tool_btn("edittext", "Edit text"))
+        g.addWidget(tool_btn("text", "Add text"))
+        g.addWidget(tool_btn("image", "Image"))
+        g.addWidget(tool_btn("link", "Link"))
+        g.addWidget(tool_btn("snapshot", "Snapshot"))
+
+        g = group("forms")
+        g.addWidget(tool_btn("formfield", "Add form field"))
+        self.act_buttons = {}
+        self.act_buttons["flatten_forms"] = action_btn(g, "form", "Flatten forms",
+                                                       "Make the filled-in answers permanent", self.flatten_forms_action)
+
+        g = group("sign")
         self.btn_field = tool_btn("field", "Place signature")
-        lay.addWidget(self.btn_field)
+        g.addWidget(self.btn_field)
+        self.act_buttons["validate"] = action_btn(g, "sigcheck", "Verify signatures",
+                                                  "Check every signature in this document", self.validate_signatures)
+        self.act_buttons["appearance"] = action_btn(g, "stamp", "Appearance",
+                                                    "Choose how your visible signature looks",
+                                                    self.customize_appearance)
+
+        g = group("protect")
+        g.addWidget(tool_btn("redact", "Redact"))
+        self.act_buttons["apply_redact"] = action_btn(g, "check", "Apply redactions",
+                                                      "Remove the marked content for good", self.apply_redactions_action)
+        self.act_buttons["password"] = action_btn(g, "lock", "Password",
+                                                  "Protect the document with a password", self.protect_action)
+        self.act_buttons["scrub"] = action_btn(g, "trash", "Remove hidden info",
+                                               "Remove metadata, attachments and scripts", self.scrub_action)
+        lay.addStretch(1)
         self.btn_delete = self._tool("trash", "Delete the selected comment or field (⌫)", self.delete_selected)
         lay.addWidget(self.btn_delete)
-        lay.addStretch(1)
+        lay.addSpacing(6)
 
         # style controls for the active tool
         self.style_box = QWidget()
@@ -424,11 +471,29 @@ class EditorMixin:
             self.set_tool("stamp")
 
     # ───────────────────────────── tools ─────────────────────────────
+    def set_mode(self, mode, open_panel=True):
+        """Show the tools of one kind of work: comment, edit, forms, sign or protect."""
+        if mode not in self.mode_groups:
+            mode = "comment"
+        self.mode = mode
+        for m, g in self.mode_groups.items():
+            g.setVisible(m == mode)
+        for m, b in self.mode_tabs.items():
+            b.setChecked(m == mode)
+        if TOOL_MODE.get(self.tool, mode) != mode:
+            self.set_tool("select")
+        if mode == "sign" and open_panel and self.doc is not None and not self.right.isVisible():
+            self.btn_panel.setChecked(True)
+        if hasattr(self, "sign_btn"):
+            self.update_state()
+
     def set_tool(self, tool):
         if tool not in TOOLS:
             tool = "select"
         if self.doc is None and tool != "select":
             tool = "select"
+        if tool in TOOL_MODE and TOOL_MODE[tool] != getattr(self, "mode", None) and hasattr(self, "mode_tabs"):
+            self.set_mode(TOOL_MODE[tool], open_panel=False)
         if getattr(self, "_inline", None) is not None:
             self.commit_inline()
         self.tool = tool

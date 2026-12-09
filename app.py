@@ -46,7 +46,7 @@ import editdialogs
 import appearance
 import appearancedlg
 from docactions import DocActionsMixin
-from editor import EditorMixin, FindBar
+from editor import MODES, EditorMixin, FindBar
 from inlinetext import InlineTextMixin
 from workdoc import NeedsPassword, WorkDoc
 
@@ -512,6 +512,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         root.setSpacing(0)
         root.addWidget(self._build_header())
         root.addWidget(self.build_toolbars())
+        self.set_mode("comment", open_panel=False)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -525,6 +526,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         root.addLayout(body, 1)
         self.setCentralWidget(central)
         self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().addPermanentWidget(self.nav_bar)
 
     def _build_header(self):
         h = QWidget()
@@ -546,6 +548,23 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self.doc_title = label("No document open", "DocTitle")
         lay.addWidget(self.doc_title)
         lay.addStretch(1)
+        self.mode_tabs = {}
+        tabs = QWidget()
+        tl = QHBoxLayout(tabs)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(2)
+        for key, text in MODES:
+            b = QToolButton()
+            b.setObjectName("ModeTab")
+            b.setText(text)
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(f"{text}: show the {text.lower()} tools")
+            b.clicked.connect(lambda _=False, k=key: self.set_mode(k))
+            self.mode_tabs[key] = b
+            tl.addWidget(b)
+        lay.addWidget(tabs)
+        lay.addStretch(1)
         lay.addWidget(self._button("Open", "open", slot=self.open_dialog))
         self.header_print = self._button("Print", "print", slot=self.print_dialog)
         lay.addWidget(self.header_print)
@@ -554,7 +573,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         return h
 
     def _build_rail(self):
-        """The slim icon bar on the left: signing, the side panels and a few everyday actions."""
+        """The slim icon bar on the left: the side panels and Find."""
         self.rail = QWidget()
         self.rail.setObjectName("Rail")
         self.rail.setFixedWidth(84)
@@ -585,9 +604,6 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
             lay.addWidget(f)
             lay.addSpacing(4)
 
-        self.rail_sign = rb("pen", "Sign: place a signature field and sign (opens the signing panel)", self._rail_sign,
-                            True, "RailSign", "Sign")
-        sep()
         names = ("Pages: thumbnails of every page", "Bookmarks", "Comments and markup", "Signatures in this document")
         labels = ("Pages", "Bookmarks", "Comments", "Signatures")
         self.rail_tabs = [rb(icon, tip, lambda _=False, i=i: self._rail_tab(i), True, text=labels[i])
@@ -595,11 +611,8 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         sep()
         self.rail_find = rb("search", "Find in the document (\u2318F)", self.show_find, text="Find")
         lay.addStretch(1)
-        self.rail_doc_buttons = self.rail_tabs + [self.rail_find, self.rail_sign]
+        self.rail_doc_buttons = self.rail_tabs + [self.rail_find]
         return self.rail
-
-    def _rail_sign(self):
-        self.btn_panel.setChecked(not self.right.isVisible())
 
     def _rail_tab(self, i):
         if self.left.isVisible() and self.left_stack.currentIndex() == i:
@@ -614,7 +627,6 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         shown = self.left.isVisible()
         for i, b in enumerate(self.rail_tabs):
             b.setChecked(shown and self.left_stack.currentIndex() == i)
-        self.rail_sign.setChecked(self.right.isVisible())
 
     def _build_left(self):
         self.left = QWidget()
