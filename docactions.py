@@ -176,6 +176,26 @@ class DocActionsMixin:
             self.edit("Add page numbers", lambda d: docops.add_page_numbers(
                 d, v["position"], v["fmt"], pages, v["size"], v["start"]), pages=pages)
 
+    def bates_action(self):
+        v = dlg.bates_dialog(self, self.current_page, len(self.doc))
+        if v:
+            pages = v.pop("pages")
+            self.edit("Add Bates numbers", lambda d: docops.add_bates(d, pages=pages, **v), pages=pages)
+
+    def background_action(self):
+        v = dlg.background_dialog(self, self.current_page, len(self.doc))
+        if v:
+            self.edit("Set page background", lambda d: docops.set_page_background(d, v["color"], v["pages"]),
+                      pages=v["pages"])
+
+    def template_action(self, name):
+        if not self.confirm_discard():
+            return
+        path = os.path.join(tempfile.mkdtemp(prefix="pdfsigner_new_"), f"{name}.pdf")
+        docops.new_from_template(path, name)
+        self.open_pdf(path, confirm=False)
+        self._untitled = path
+
     # ───────────────────────────── whole-document operations ─────────────────────────────
     def new_blank_action(self):
         if not self.confirm_discard():
@@ -658,8 +678,19 @@ class DocActionsMixin:
                 needs_doc.append(a)
             return a
 
+        def modal(menu, label, mode, tool=None, shortcut=None, **kw):
+            """A menu entry that switches to a mode (and optionally picks one of its tools)."""
+            return add(menu, label, (lambda t=tool, m=mode: self.set_tool(t)) if tool else
+                       (lambda m=mode: self.set_mode(m)), shortcut, **kw)
+
         f = mb.addMenu("File")
-        add(f, "New Blank PDF…", self.new_blank_action, "Ctrl+N")
+        nw = f.addMenu("New")
+        add(nw, "Blank PDF…", self.new_blank_action, "Ctrl+N")
+        tm = nw.addMenu("From Template")
+        for t in docops.TEMPLATES:
+            tm.addAction(t, lambda t=t: self.template_action(t))
+        add(nw, "From Images…", self.images_to_pdf_action)
+        add(nw, "Combine Files…", self.merge_action)
         add(f, "Open…", self.open_dialog, QKeySequence.Open)
         self.recent_menu = f.addMenu("Open Recent")
         f.addSeparator()
@@ -668,17 +699,11 @@ class DocActionsMixin:
         add(f, "Save a Copy…", self.save_copy, doc=True)
         add(f, "Revert to Saved", self.revert, doc=True)
         f.addSeparator()
-        add(f, "Combine Files…", self.merge_action)
-        add(f, "Create PDF from Images…", self.images_to_pdf_action)
-        add(f, "Split Document…", self.split_action, doc=True)
-        f.addSeparator()
         ex = f.addMenu("Export")
         add(ex, "Pages as Images…", self.export_images_action, doc=True)
         add(ex, "Text (.txt)…", lambda: self.export_text_action("txt"), doc=True)
         add(ex, "Web Page (.html)…", lambda: self.export_text_action("html"), doc=True)
         add(ex, "Embedded Pictures…", self.extract_embedded_action, doc=True)
-        add(f, "Protect with Password…", self.protect_action, doc=True)
-        self.act_unprotect = add(f, "Save Copy Without Password…", self.unprotect_action)
         add(f, "Reduce File Size…", self.optimize_action, doc=True)
         add(f, "Document Properties…", self.properties_action, "Ctrl+D", doc=True)
         f.addSeparator()
@@ -699,17 +724,12 @@ class DocActionsMixin:
         add(e, "Find Next", lambda: self.find_step(1), QKeySequence.FindNext, doc=True)
         add(e, "Find Previous", lambda: self.find_step(-1), QKeySequence.FindPrevious, doc=True)
         e.addSeparator()
+        modal(e, "Edit Text", "edit", "edittext", doc=True)
+        add(e, "Replace Selected Text…", self.replace_selection, doc=True)
         add(e, "Recognize Text (OCR)…", self.ocr_action, doc=True)
-        add(e, "Edit Selected Text…", self.replace_selection, doc=True)
-        add(e, "Add Comment to Selection…", self.comment_on_selection, doc=True)
-        add(e, "Delete Comment", self.delete_selected, doc=True)
         e.addSeparator()
-        add(e, "Mark Text for Redaction…", self.redact_text_action, doc=True)
-        self.act_apply_redact = add(e, "Apply Redactions…", self.apply_redactions_action)
-        e.addSeparator()
-        add(e, "Flatten Comments…", self.flatten_action, doc=True)
-        add(e, "Flatten Form Fields…", self.flatten_forms_action, doc=True)
-        add(e, "Remove Hidden Information…", self.scrub_action, doc=True)
+        self.act_format_obj = add(e, "Format Selected Text Box or Picture…", self.format_selected_object,
+                                  "Ctrl+Shift+T")
 
         v = mb.addMenu("View")
         add(v, "Zoom In", lambda: self.set_zoom(self.zoom * 1.2), QKeySequence.ZoomIn)
@@ -727,44 +747,72 @@ class DocActionsMixin:
         add(v, "Signing Panel", lambda: self.btn_panel.toggle(), "Ctrl+Alt+2")
         add(v, "Enter Full Screen", self.toggle_fullscreen, "Ctrl+Shift+F")
 
-        c = mb.addMenu("Comment")
-        for tid, (_icon, tip) in TOOLS.items():
-            if tid in ("field",):
-                continue
-            label = tip.split(":")[0].split(" (")[0]
-            sc = {"select": "V", "hand": "H"}.get(tid)
-            add(c, label, lambda _=False, t=tid: self.set_tool(t), sc, doc=tid != "select")
-        c.addSeparator()
-        self.act_format_obj = add(c, "Format Selected Text Box or Picture…", self.format_selected_object, "Ctrl+Shift+T")
+        ins = mb.addMenu("Insert")
+        add(ins, "Blank Page…", self.insert_blank_action, doc=True)
+        add(ins, "Pages from File…", self.insert_from_file_action, doc=True)
+        ins.addSeparator()
+        modal(ins, "Text Box", "edit", "text", doc=True)
+        modal(ins, "Image", "edit", "image", doc=True)
+        modal(ins, "Link", "edit", "link", doc=True)
+        add(ins, "Bookmark…", self.add_bookmark_action, "Ctrl+B", doc=True)
+        modal(ins, "Form Field", "forms", "formfield", doc=True)
+        ins.addSeparator()
+        add(ins, "Watermark…", self.watermark_action, doc=True)
+        add(ins, "Header and Footer…", self.header_footer_action, doc=True)
+        add(ins, "Page Numbers…", self.page_numbers_action, doc=True)
+        add(ins, "Bates Numbering…", self.bates_action, doc=True)
+        add(ins, "Page Background…", self.background_action, doc=True)
 
-        o = mb.addMenu("Organize")
+        o = mb.addMenu("Document")
         add(o, "Rotate Left", lambda: self.rotate_selected(-90), doc=True)
         add(o, "Rotate Right", lambda: self.rotate_selected(90), doc=True)
         o.addSeparator()
-        add(o, "Insert Blank Page…", self.insert_blank_action, doc=True)
-        add(o, "Insert Pages from File…", self.insert_from_file_action, doc=True)
         add(o, "Extract Pages…", self.extract_action, doc=True)
         add(o, "Duplicate Page", self.duplicate_action, doc=True)
         add(o, "Delete Pages…", self.delete_pages_action, doc=True)
+        add(o, "Split Document…", self.split_action, doc=True)
         o.addSeparator()
         add(o, "Move Up", lambda: self.move_pages_action("up"), doc=True)
         add(o, "Move Down", lambda: self.move_pages_action("down"), doc=True)
         add(o, "Reverse Order", self.reverse_action, doc=True)
         add(o, "Crop Pages…", self.crop_action, doc=True)
-        o.addSeparator()
-        add(o, "Add Watermark…", self.watermark_action, doc=True)
-        add(o, "Header and Footer…", self.header_footer_action, doc=True)
-        add(o, "Page Numbers…", self.page_numbers_action, doc=True)
-        add(o, "Add Bookmark…", self.add_bookmark_action, "Ctrl+B", doc=True)
+
+        c = mb.addMenu("Comment")
+        for tid in ("highlight", "underline", "strikeout", "squiggly", "note", "draw", "rect", "ellipse", "line",
+                    "arrow", "stamp"):
+            tip = TOOLS[tid][1]
+            label = tip.split(":")[0].split(" (")[0]
+            modal(c, label[0].upper() + label[1:], "comment", tid, doc=True)
+        c.addSeparator()
+        add(c, "Add Comment to Selection…", self.comment_on_selection, doc=True)
+        add(c, "Delete Comment", self.delete_selected, doc=True)
+        add(c, "Flatten Comments…", self.flatten_action, doc=True)
+        c.addSeparator()
+        add(c, "Select Tool", lambda: self.set_tool("select"), "V")
+        add(c, "Hand Tool", lambda: self.set_tool("hand"), "H", doc=True)
+
+        p = mb.addMenu("Protect")
+        add(p, "Protect with Password…", self.protect_action, doc=True)
+        self.act_unprotect = add(p, "Save Copy Without Password…", self.unprotect_action)
+        p.addSeparator()
+        modal(p, "Redact Area", "protect", "redact", doc=True)
+        add(p, "Mark Text for Redaction…", self.redact_text_action, doc=True)
+        self.act_apply_redact = add(p, "Apply Redactions…", self.apply_redactions_action)
+        p.addSeparator()
+        add(p, "Flatten Form Fields…", self.flatten_forms_action, doc=True)
+        add(p, "Remove Hidden Information…", self.scrub_action, doc=True)
 
         sg = mb.addMenu("Sign")
-        add(sg, "Add Signature Field", lambda: self.set_tool("field"), "F", doc=True)
+        add(sg, "Place Signature Field", lambda: self.set_tool("field"), "F", doc=True)
         add(sg, "Remove All Fields", self.clear_placements, doc=True)
-        sg.addSeparator()
         add(sg, "Sign Document…", self.sign, "Ctrl+Return")
+        sg.addSeparator()
+        add(sg, "Verify All Signatures", self.validate_signatures, doc=True)
+        add(sg, "Signature Appearance…", self.customize_appearance)
         sg.addSeparator()
         add(sg, "Refresh Certificates", lambda: self.refresh_identities(manual=True), "Ctrl+R")
         add(sg, "Add Token Driver…", self.add_driver)
+
         h = mb.addMenu("Help")
         about = QAction(f"About PDF Signer", self)
         about.setMenuRole(QAction.AboutRole)

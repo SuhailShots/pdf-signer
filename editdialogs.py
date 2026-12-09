@@ -296,6 +296,71 @@ def header_footer_dialog(parent, current, count, name=""):
     return None
 
 
+def bates_dialog(parent, current, count):
+    d = _Base(parent, "Bates numbering",
+              "Stamps a running reference number on each page, such as ACME-000001, for legal and records use.")
+    prefix = QLineEdit()
+    prefix.setPlaceholderText("e.g. ACME-")
+    suffix = QLineEdit()
+    start = QSpinBox()
+    start.setRange(0, 99999999)
+    start.setValue(1)
+    digits = QSpinBox()
+    digits.setRange(1, 12)
+    digits.setValue(6)
+    pos = QComboBox()
+    for text, val in (("Bottom right", "bottom-right"), ("Bottom centre", "bottom-center"),
+                      ("Bottom left", "bottom-left"), ("Top right", "top-right"), ("Top centre", "top-center"),
+                      ("Top left", "top-left")):
+        pos.addItem(text, val)
+    size = QSpinBox()
+    size.setRange(6, 36)
+    size.setValue(10)
+    preview = QLabel()
+    preview.setObjectName("Muted")
+
+    def show(*_):
+        preview.setText(f"First page: {prefix.text()}{start.value():0{digits.value()}d}{suffix.text()}")
+
+    for w in (prefix, suffix):
+        w.textChanged.connect(show)
+    start.valueChanged.connect(show)
+    digits.valueChanged.connect(show)
+    show()
+    box, pages = _pages_row(count, current)
+    d.form.addRow("Prefix", prefix)
+    d.form.addRow("Suffix", suffix)
+    d.form.addRow("First number", start)
+    d.form.addRow("Digits", digits)
+    d.form.addRow("", preview)
+    d.form.addRow("Position", pos)
+    d.form.addRow("Font size", size)
+    d.form.addRow("Pages", box)
+    d.buttons("Add numbers")
+    while d.run():
+        r = _validated(d, [pages])
+        if r is None:
+            continue
+        return dict(prefix=prefix.text(), suffix=suffix.text(), start=start.value(), digits=digits.value(),
+                    position=pos.currentData(), size=size.value(), pages=r[0])
+    return None
+
+
+def background_dialog(parent, current, count):
+    d = _Base(parent, "Page background", "Fills the page behind the existing content with a colour.")
+    color = ColorButton("#FFF8DC")
+    box, pages = _pages_row(count, current)
+    d.form.addRow("Colour", color)
+    d.form.addRow("Pages", box)
+    d.buttons("Apply")
+    while d.run():
+        r = _validated(d, [pages])
+        if r is None:
+            continue
+        return dict(color=color.color, pages=r[0])
+    return None
+
+
 def page_numbers_dialog(parent, current, count):
     d = _Base(parent, "Add page numbers")
     pos = QComboBox()

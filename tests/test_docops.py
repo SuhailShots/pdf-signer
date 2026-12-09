@@ -167,6 +167,30 @@ def watermark_header_footer_numbers():
 
 
 @test
+def bates_background_templates():
+    d = pymupdf.open(SRC)
+    docops.add_bates(d, prefix="ACME-", suffix="/X", start=7, digits=4, pages=[1, 3])
+    assert "ACME-0008/X" in d[1].get_text() and "ACME-0010/X" in d[3].get_text()
+    assert "ACME-" not in d[0].get_text() and "ACME-" not in d[2].get_text()
+    r = pymupdf.open(SRC)
+    docops.rotate_pages(r, [0], 90)
+    docops.add_bates(r, prefix="B", position="top-left")
+    assert "B000001" in r[0].get_text()
+    docops.set_page_background(r, "#FFF8DC", pages=[1])
+    assert r[1].get_pixmap(dpi=20).pixel(2, 2) == (255, 248, 220)
+    for name in docops.TEMPLATES:
+        f = p(name.replace(" ", "_") + ".pdf")
+        docops.new_from_template(f, name)
+        t = pymupdf.open(f)
+        assert len(t) == 1 and len(list(t[0].widgets())) >= 6, name
+    try:
+        docops.new_from_template(p("x.pdf"), "Nope")
+        raise AssertionError("unknown template accepted")
+    except ValueError:
+        pass
+
+
+@test
 def annotations_roundtrip():
     d = pymupdf.open(SRC)
     pg = d[0]
