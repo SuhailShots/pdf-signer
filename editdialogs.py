@@ -51,7 +51,7 @@ class ColorButton(QPushButton):
                            f"min-height:22px; }}")
 
     def _pick(self):
-        c = QColorDialog.getColor(QColor(self.color), self, "Choose a colour")
+        c = QColorDialog.getColor(QColor(self.color), self, "Choose a colour", QColorDialog.DontUseNativeDialog)
         if c.isValid():
             self.color = c.name()
             self._paint()

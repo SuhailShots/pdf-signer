@@ -15,7 +15,7 @@ import writer  # noqa: E402
 TMP = tempfile.mkdtemp(prefix="writer_")
 app = QApplication([])
 app.setStyle("Fusion")
-w = writer.WriterWindow()
+w = writer.WriterPanel()
 w.show()
 made = []
 w.pdf_created.connect(made.append)
@@ -126,7 +126,7 @@ ok("page size, landscape, margins, header, footer, page numbers, title and langu
 # draft round trip
 QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (os.path.join(TMP, "draft.html"), ""))
 assert w.save_draft()
-w2 = writer.WriterWindow()
+w2 = writer.WriterPanel()
 QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (os.path.join(TMP, "draft.html"), ""))
 w2.open_draft()
 assert "Title line" in w2.edit.toPlainText()
@@ -143,14 +143,14 @@ assert w.create_pdf() and made and os.path.exists(made[0])
 ok("find and replace; Create PDF writes the file and announces it")
 
 # empty document is refused, discarding asks first
-w3 = writer.WriterWindow()
+w3 = writer.WriterPanel()
 shown = []
 QMessageBox.information = staticmethod(lambda *a, **k: shown.append(a[2]))
 assert w3.create_pdf() is None and shown
 w3.edit.setPlainText("x")
 w3.edit.document().setModified(True)
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Cancel)
-assert not w3._confirm_discard()
+assert not w3.confirm_discard()
 ok("an empty document is refused; unsaved text asks before it is discarded")
 
 print("writer tests passed")

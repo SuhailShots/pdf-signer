@@ -1,7 +1,7 @@
 """Typing straight onto the page: new text boxes, existing text boxes and edited PDF text are edited in place,
 with a font selector, size, bold/italic/underline, colour and alignment in the toolbar (no pop-up windows)."""
 import pymupdf
-from PySide6.QtCore import QSettings, QSize, Qt, Signal
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGraphicsProxyWidget, QHBoxLayout, QMenu, QTextEdit, QToolButton, QWidget,
@@ -161,7 +161,8 @@ class InlineTextMixin:
 
     def _fmt_more_colors(self):
         from PySide6.QtWidgets import QColorDialog
-        c = QColorDialog.getColor(QColor(self.fmt["color"]), self, "Choose a text colour")
+        c = QColorDialog.getColor(QColor(self.fmt["color"]), self, "Choose a text colour",
+                                  QColorDialog.DontUseNativeDialog)
         if c.isValid():
             self.fmt_apply(color=c.name())
 
@@ -323,6 +324,9 @@ class InlineTextMixin:
         except (RuntimeError, AttributeError):
             pass
         self.fmt_update_visibility()
+        if getattr(self, "_refit_later", False):
+            self._refit_later = False
+            QTimer.singleShot(0, self.on_view_resized)
         return st
 
     def cancel_inline(self):

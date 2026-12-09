@@ -199,10 +199,11 @@ class DocActionsMixin:
 
     # ───────────────────────────── writer, compare, export, checks ─────────────────────────────
     def new_document_action(self):
-        import writer
-        self._writer = writer.WriterWindow(self)
-        self._writer.pdf_created.connect(lambda p: self.open_pdf(p, confirm=True))
-        self._writer.show()
+        if self.writer_active():
+            return
+        if self.doc is not None and not self.confirm_discard():
+            return
+        self.show_writer()
 
     def office_import_action(self):
         path, _ = QFileDialog.getOpenFileName(self, "Create PDF from an Office file", "", docextra.OFFICE_TYPES)

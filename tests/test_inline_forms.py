@@ -152,6 +152,23 @@ pump(20)
 assert [a for a in w.doc[0].annots() if a.type[1] == "Text"][-1].info["content"].strip() == "Changed"
 ok("an existing comment is edited in place")
 
+# choosing a colour for the text being typed keeps the editor open
+from PySide6.QtGui import QColor  # noqa: E402
+from PySide6.QtWidgets import QColorDialog  # noqa: E402
+settle()
+w.start_inline_new(0, pymupdf.Rect(72, 300, 300, 340))
+pump(10)
+w._inline["edit"].insertPlainText("coloured words")
+w._inline["edit"].selectAll()
+shown = []
+QColorDialog.getColor = staticmethod(lambda *a, **k: (shown.append(a), QColor("#2E7D32"))[1])
+w._fmt_more_colors()
+pump(10)
+assert w._inline is not None and shown, "the editor closed when a colour was chosen"
+assert w._inline["edit"].currentCharFormat().foreground().color().name() == "#2e7d32"
+w.commit_inline()
+ok("choosing a text colour keeps the on-page editor open")
+
 print("inline forms test passed")
 sys.stdout.flush()
 os._exit(0)
