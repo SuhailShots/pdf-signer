@@ -61,6 +61,7 @@ class InlineEdit(QTextEdit):
     def __init__(self, min_height):
         super().__init__()
         self.min_height = min_height
+        self.enter_commits = False                  # single-line form fields: Enter finishes
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -76,7 +77,8 @@ class InlineEdit(QTextEdit):
         if e.key() == Qt.Key_Escape:
             self.cancelled.emit()
             return
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and (
+                e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier) or self.enter_commits):
             self.committed.emit()
             return
         super().keyPressEvent(e)
@@ -173,7 +175,8 @@ class InlineTextMixin:
 
     def fmt_visible(self):
         sel_text = bool(self.sel_annot) and getattr(self, "_annot_kind", None) == "text"
-        return self.tool in ("text", "edittext") or self._inline is not None or sel_text
+        rich = self._inline is not None and self._inline["mode"] in ("new", "textbox", "replace")
+        return self.tool in ("text", "edittext") or rich or sel_text
 
     def fmt_update_visibility(self):
         if hasattr(self, "fmt_bar"):
@@ -353,6 +356,29 @@ class InlineTextMixin:
                                pages=[idx])
                 if ok and out:
                     self._reselect(idx, out[0])
+        elif mode == "field":
+            if plain != st["orig"]:
+                xref = st["xref"]
+                self.edit("Fill in form", lambda d: docops.set_widget_value(d[idx], xref, plain), pages=[idx])
+        elif mode == "note":
+            if plain.strip():
+                pp, color = st["pp"], self.tool_color("note")
+                self.add_annotation("Add note", idx, lambda d: docops.add_note(
+                    d[idx], (pp.x, pp.y), plain, color=color, author=self.author))
+        elif mode == "markup":
+            if plain.strip():
+                per_page, color = st["per_page"], self.tool_color("highlight")
+                op = self.annot_opacity / 100
+
+                def fn(doc):
+                    for pno, rects in per_page.items():
+                        docops.add_markup(doc[pno], "highlight", rects, color=color, opacity=op,
+                                          author=self.author, comment=plain)
+                self.edit("Add comment", fn, pages=list(per_page))
+        elif mode == "comment":
+            if plain != st["orig"]:
+                xref = st["xref"]
+                self.edit("Edit comment", lambda d: docops.set_annot_text(d[idx], xref, plain), pages=[idx])
         elif mode == "replace":
             if plain.strip() and plain != st["orig"]:
                 rects, size, result = st["rects"], st["size"], {}
@@ -376,6 +402,58 @@ class InlineTextMixin:
         self._open_inline("textbox", idx, info["rect"], info["html"], xref=xref, fill=info["fill"])
         st = self._inline
         st["html0"] = richtext.to_html(st["edit"].document(), st["size"], "#000000")
+
+    def start_inline_field(self, idx, rect, w):
+        """Fill in a text form field right on the page. Enter finishes a one-line field."""
+        h = rect.height
+        base = dict(size=round(min(max(h * 0.62, 9), 14), 1), color="#000000", bold=False, italic=False,
+                    underline=False, align="left")
+        self._open_inline("field", idx, rect, "", base=base, xref=w["xref"], fill="#F4F8FF")
+        st = self._inline
+        edit = st["edit"]
+        edit.enter_commits = not w["multiline"]
+        edit.clear()
+        edit.textCursor().insertText(str(w["value"] or ""), self._char_format(base))
+        edit.selectAll()
+        edit.setFocus()
+        st["orig"] = edit.toPlainText()
+        self.statusBar().showMessage("Type the answer. " + ("Press Enter" if not w["multiline"] else "Click outside")
+                                     + " to finish, Esc to cancel.", 6000)
+
+    def _small_box(self, x, y, w=210, h=64):
+        return pymupdf.Rect(x, y, x + w, y + h)
+
+    def start_inline_note(self, idx, pt, pp):
+        """A new sticky note: type it where it will sit. Nothing is added unless some text is typed."""
+        base = dict(size=11, color="#000000", bold=False, italic=False, underline=False, align="left")
+        self._open_inline("note", idx, self._small_box(pt.x(), pt.y()), "", base=base, pp=pp, fill="#FFF8D6")
+        self._inline["edit"].setPlaceholderText("Type your note")
+        self.statusBar().showMessage("Type the note. Click outside to add it, Esc to cancel.", 6000)
+
+    def start_inline_markup(self, idx, per_page, anchor):
+        """Highlight the selected text with a comment typed right below it."""
+        base = dict(size=11, color="#000000", bold=False, italic=False, underline=False, align="left")
+        self._open_inline("markup", idx, self._small_box(anchor.x0, anchor.y1 + 4), "", base=base,
+                          per_page=per_page, fill="#FFF8D6")
+        self._inline["edit"].setPlaceholderText("Type your comment")
+        self.statusBar().showMessage("Type the comment. Click outside to add it, Esc to cancel.", 6000)
+
+    def start_inline_comment(self, idx, xref):
+        """Edit the text of a comment (note or markup) right beside it on the page."""
+        page = self.doc[idx]
+        a = docops.annot_by_xref(page, xref)
+        if a is None:
+            return
+        r = docops.page_to_displayed(page, a.rect)
+        rect = pymupdf.Rect(r.x0, r.y1 + 2, r.x0 + max(200, r.width), r.y1 + 2 + max(64, r.height))
+        base = dict(size=11, color="#000000", bold=False, italic=False, underline=False, align="left")
+        self._open_inline("comment", idx, rect, "", base=base, xref=xref, fill="#FFF8D6")
+        edit = self._inline["edit"]
+        edit.clear()
+        edit.textCursor().insertText(a.info.get("content", "").strip(), self._char_format(base))
+        edit.moveCursor(QTextCursor.End)
+        edit.setFocus()
+        self._inline["orig"] = edit.toPlainText()
 
     def start_inline_replace(self, idx, rects, rect, text, size, color, family):
         base = dict(size=size, color=color, family=family, bold=False, italic=False, underline=False)
