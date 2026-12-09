@@ -511,7 +511,8 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._build_header())
-        root.addWidget(self.build_toolbars())
+        self.toolbar_box = self.build_toolbars()
+        root.addWidget(self.toolbar_box)
         self.set_mode("comment", open_panel=False)
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -563,6 +564,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
             b.clicked.connect(lambda _=False, k=key: self.set_mode(k))
             self.mode_tabs[key] = b
             tl.addWidget(b)
+        self.mode_bar = tabs
         lay.addWidget(tabs)
         lay.addStretch(1)
         lay.addWidget(self._button("Open", "open", slot=self.open_dialog))
@@ -1147,6 +1149,10 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         """Open a PDF into a private working copy. confirm=False skips the unsaved-changes question."""
         if confirm and not self.confirm_discard():
             return
+        if self.writer_active():
+            if not self.writer_panel.confirm_discard():
+                return
+            self.hide_writer()
         pw, work = None, None
         while work is None:
             try:
@@ -1198,6 +1204,42 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         if self.work is not None:
             self.work.close()
             self.work = None
+
+    # ---------- the writer lives inside this window ----------
+    def writer_active(self):
+        return getattr(self, "writer_panel", None) is not None and self.stack.currentWidget() is self.writer_panel
+
+    def show_writer(self):
+        import writer
+        if getattr(self, "writer_panel", None) is None:
+            self.writer_panel = writer.WriterPanel(self)
+            self.stack.addWidget(self.writer_panel)
+            self.writer_panel.pdf_created.connect(self._writer_made_pdf)
+            self.writer_panel.close_requested.connect(self.close_writer)
+        for w in (self.toolbar_box, self.rail, self.nav_bar, self.mode_bar):
+            w.hide()
+        self.left.hide()
+        self.right.hide()
+        self.stack.setCurrentWidget(self.writer_panel)
+        self.doc_title.setText("New document")
+        self.header_sign.setEnabled(False)
+        self.writer_panel.edit.setFocus()
+
+    def hide_writer(self):
+        for w in (self.toolbar_box, self.rail, self.nav_bar, self.mode_bar):
+            w.show()
+        self._sync_rail()
+        self.stack.setCurrentIndex(1 if self.doc else 0)
+        self.doc_title.setText(os.path.basename(self.path) if self.doc and self.path else "No document open")
+        self.update_state()
+
+    def close_writer(self):
+        if self.writer_active() and self.writer_panel.confirm_discard():
+            self.hide_writer()
+
+    def _writer_made_pdf(self, path):
+        self.hide_writer()
+        self.open_pdf(path, confirm=True)
 
     def close_document(self):
         if not self.doc or not self.confirm_discard():
@@ -1527,6 +1569,10 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
     def _commit_zoom(self):
         if not self.page_items:
             return
+        if getattr(self, "_inline", None) is not None:      # redraw once the text being typed is finished
+            self._refit_later = True
+            self._zoom_timer.stop()
+            return
         scene_pt, anchor = self._zoom_anchor or (self.view.mapToScene(self.view.viewport().rect().center()),
                                                  QPointF(self.view.viewport().rect().center()))
         self._zoom_anchor = None
@@ -1540,6 +1586,9 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         self.render_visible()
 
     def on_view_resized(self):
+        if getattr(self, "_inline", None) is not None:      # never redraw the pages under text being typed
+            self._refit_later = True
+            return
         if self.doc and self.fit_mode:
             QTimer.singleShot(0, self.fit_width if self.fit_mode == "width" else self.fit_page)
 

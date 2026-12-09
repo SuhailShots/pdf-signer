@@ -97,13 +97,13 @@ class FindReplace(QDialog):
         self.status.setText(f"Replaced {n}.")
 
 
-class WriterWindow(QMainWindow):
+class WriterPanel(QWidget):
+    """The writer as a page of the main window (no separate window)."""
     pdf_created = Signal(str)                  # path of a PDF that was just written
+    close_requested = Signal()                 # the user chose Close writer
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("New document — PDF Signer")
-        self.resize(1100, 860)
         self.page_name = "A4"
         self.landscape = False
         self.margin_mm = 25.4
@@ -120,7 +120,6 @@ class WriterWindow(QMainWindow):
         self.edit.document().setDefaultFont(QFont("Helvetica", 12))
         self.edit.setFrameShape(QTextEdit.NoFrame)
         self._build_actions()
-        self._build_menus()
         self._build_ribbon()
         self._build_body()
         self._apply_page()
@@ -154,7 +153,7 @@ class WriterWindow(QMainWindow):
         self.a_open = A("Open Draft…", self.open_draft, QKeySequence.Open, "open")
         self.a_save = A("Save Draft…", self.save_draft, QKeySequence.Save, "save")
         self.a_pdf = A("Create PDF…", self.create_pdf, "Ctrl+Shift+S", "download")
-        self.a_close = A("Close", self.close, QKeySequence.Close)
+        self.a_close = A("Close writer", self.close_requested.emit, QKeySequence.Close, "close")
         self.a_undo = A("Undo", self.edit.undo, QKeySequence.Undo, "undo")
         self.a_redo = A("Redo", self.edit.redo, QKeySequence.Redo, "redo")
         self.a_cut = A("Cut", self.edit.cut, QKeySequence.Cut)
@@ -195,61 +194,7 @@ class WriterWindow(QMainWindow):
         self.a_hf = A("Header and Footer…", self.header_footer, None, "headerfooter")
         self.a_numbering = A("Page Numbers…", self.page_number_dialog, None, "pagenum")
 
-    # ───────────────────────────── menus and ribbon ─────────────────────────────
-    def _build_menus(self):
-        mb = self.menuBar()
-        f = mb.addMenu("File")
-        for a in (self.a_new, self.a_open, self.a_save):
-            f.addAction(a)
-        f.addSeparator()
-        f.addAction(self.a_pdf)
-        f.addSeparator()
-        f.addAction(self.a_close)
-        e = mb.addMenu("Edit")
-        for a in (self.a_undo, self.a_redo, None, self.a_cut, self.a_copy, self.a_paste, self.a_all, None,
-                  self.a_find):
-            e.addSeparator() if a is None else e.addAction(a)
-        i = mb.addMenu("Insert")
-        for a in (self.a_table, self.a_picture, self.a_link, None, self.a_break, self.a_rule, self.a_date):
-            i.addSeparator() if a is None else i.addAction(a)
-        fm = mb.addMenu("Format")
-        for a in (self.a_bold, self.a_italic, self.a_under, self.a_strike, self.a_sub, self.a_sup):
-            fm.addAction(a)
-        fm.addSeparator()
-        fm.addAction(self.a_color)
-        hm = fm.addMenu("Highlight")
-        for name, hexv in HIGHLIGHTS:
-            hm.addAction(name, lambda h=hexv: self._highlight(h))
-        fm.addSeparator()
-        for a in (self.a_left, self.a_center, self.a_right, self.a_justify):
-            fm.addAction(a)
-        fm.addSeparator()
-        for a in (self.a_bullets, self.a_numbers, self.a_indent, self.a_outdent):
-            fm.addAction(a)
-        sm = fm.addMenu("Line Spacing")
-        for v in (1.0, 1.15, 1.5, 2.0, 2.5):
-            sm.addAction(f"{v:g}", lambda v=v: self._line_spacing(v))
-        stm = fm.addMenu("Style")
-        for name in STYLES:
-            stm.addAction(name, lambda n=name: self.apply_style(n))
-        fm.addSeparator()
-        fm.addAction(self.a_clear)
-        lay = mb.addMenu("Layout")
-        sz = lay.addMenu("Page Size")
-        self._size_group = QActionGroup(self)
-        for name in PAGE_SIZES:
-            a = sz.addAction(name, lambda n=name: self.set_page_size(n))
-            a.setCheckable(True)
-            a.setChecked(name == self.page_name)
-            self._size_group.addAction(a)
-        lay.addAction(self.a_orient)
-        mm = lay.addMenu("Margins")
-        for name, mm_val in MARGINS.items():
-            mm.addAction(name, lambda v=mm_val: self.set_margins(v))
-        lay.addSeparator()
-        lay.addAction(self.a_hf)
-        lay.addAction(self.a_numbering)
-
+    # ───────────────────────────── ribbon ─────────────────────────────
     def _group_bar(self, widgets):
         bar = QWidget()
         lay = QHBoxLayout(bar)
@@ -335,7 +280,7 @@ class WriterWindow(QMainWindow):
                                None, self.a_hf, self.a_numbering])
         for w in (self.a_orient,):
             pass
-        file_ = self._group_bar([self.a_new, self.a_open, self.a_save, None, self.a_pdf, None, self.a_find])
+        file_ = self._group_bar([self.a_pdf, None, self.a_new, self.a_open, self.a_save, None, self.a_find, None, self.a_close])
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         for name, w in (("File", file_), ("Home", home), ("Insert", ins), ("Layout", lay)):
@@ -345,9 +290,8 @@ class WriterWindow(QMainWindow):
         self.tabs.setTabToolTip(0, "New, open, save and create the PDF")
 
     def _build_body(self):
-        central = QWidget()
-        central.setObjectName("PaperDesk")
-        v = QVBoxLayout(central)
+        self.setObjectName("PaperDesk")
+        v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         v.addWidget(self.tabs)
@@ -357,14 +301,26 @@ class WriterWindow(QMainWindow):
         row.addWidget(self.edit)
         row.addStretch(1)
         v.addLayout(row, 1)
-        self.setCentralWidget(central)
+        bar = QWidget()
+        bar.setObjectName("Toolbar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(12, 4, 12, 4)
+        self.message_label = QLabel("")
+        self.message_label.setObjectName("Muted")
         self.status_label = QLabel("")
-        self.statusBar().addPermanentWidget(self.status_label)
+        bl.addWidget(self.message_label, 1)
+        bl.addWidget(self.status_label)
+        v.addWidget(bar)
         self.restyle()
+
+    def message(self, text, ms=5000):
+        self.message_label.setText(text)
+        QTimer.singleShot(ms, lambda: self.message_label.setText(""))
 
     def restyle(self):
         t = theme.tokens()
-        self.setStyleSheet(theme.stylesheet(t) + f"\n#PaperDesk {{ background: {t['canvas']}; }}\n"
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(f"#PaperDesk {{ background: {t['canvas']}; }}\n"
                            "QTextEdit#Paper { background: #FFFFFF; color: #000000; border: 1px solid #C8C8C8; }")
         for a, name in self._icons:
             a.setIcon(icons.icon(name, t["icon"], on_color=t["accent"], size=20))
@@ -414,7 +370,7 @@ class WriterWindow(QMainWindow):
         if d.run():
             self.header = tuple(e.text() for e in edits[:3])
             self.footer = tuple(e.text() for e in edits[3:])
-            self.statusBar().showMessage("Header and footer will be added when you create the PDF.", 5000)
+            self.message("Header and footer will be added when you create the PDF.")
 
     def page_number_dialog(self):
         d = _Base(self, "Page numbers")
@@ -483,11 +439,12 @@ class WriterWindow(QMainWindow):
             self._merge(size=v)
 
     def pick_text_color(self):
-        c = QColorDialog.getColor(self.edit.textColor(), self, "Text colour")
+        c = QColorDialog.getColor(self.edit.textColor(), self, "Text colour", QColorDialog.DontUseNativeDialog)
         if c.isValid():
             self._merge(color=c.name())
             self.color_btn.color = c.name()
             self.color_btn._paint()
+        self.edit.setFocus()
 
     def _highlight(self, hexv):
         self._merge(color=hexv or "none", background=True)
@@ -696,7 +653,7 @@ class WriterWindow(QMainWindow):
     def is_empty(self):
         return not self.edit.toPlainText().strip() and "<img" not in self.edit.toHtml()
 
-    def _confirm_discard(self):
+    def confirm_discard(self):
         if self.edit.document().isModified() and not self.is_empty():
             r = QMessageBox.question(self, "Unsaved document", "This document has not been saved. Discard it?",
                                      QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
@@ -704,7 +661,7 @@ class WriterWindow(QMainWindow):
         return True
 
     def new_document(self):
-        if self._confirm_discard():
+        if self.confirm_discard():
             self.edit.clear()
             self.edit.document().setModified(False)
             self.draft_path = None
@@ -721,11 +678,11 @@ class WriterWindow(QMainWindow):
             f.write(self.edit.toHtml())
         self.draft_path = path
         self.edit.document().setModified(False)
-        self.setWindowTitle(f"{os.path.basename(path)} — PDF Signer")
+        self.message(f"Draft: {os.path.basename(path)}")
         return True
 
     def open_draft(self):
-        if not self._confirm_discard():
+        if not self.confirm_discard():
             return
         path, _ = QFileDialog.getOpenFileName(self, "Open draft", "", "Draft (*.html *.htm)")
         if not path:
@@ -734,7 +691,7 @@ class WriterWindow(QMainWindow):
             self.edit.setHtml(f.read())
         self.draft_path = path
         self.edit.document().setModified(False)
-        self.setWindowTitle(f"{os.path.basename(path)} — PDF Signer")
+        self.message(f"Draft: {os.path.basename(path)}")
 
     def render_pdf(self, path):
         """Write the document to `path` as a PDF, with header, footer and page numbers."""
@@ -792,9 +749,3 @@ class WriterWindow(QMainWindow):
         self.status_label.setText(f"{words} word{'s' if words != 1 else ''}   ·   {self.pages} page"
                                   f"{'s' if self.pages != 1 else ''}   ·   {self.page_name}"
                                   f"{' landscape' if self.landscape else ''}")
-
-    def closeEvent(self, e):
-        if self._confirm_discard():
-            e.accept()
-        else:
-            e.ignore()

@@ -2,6 +2,17 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.9.1 - 2026-12-09
+
+### Changed
+- **The document writer now opens inside the main window** instead of a separate window. Create PDF closes it and
+  opens the finished PDF; Close writer and opening another file ask before discarding unsaved writing.
+- Colour dialogs open inside the app instead of the system colour panel.
+
+### Fixed
+- Text being typed on the page (and the writer) no longer closes when a colour is chosen: the page used to re-fit
+  itself a moment after the text strip appeared and closed the open editor. The re-fit now waits until you finish.
+
 ## 1.9.0 - 2026-12-09
 
 ### Added

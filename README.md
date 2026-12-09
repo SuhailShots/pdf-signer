@@ -61,7 +61,7 @@ as in other readers. The **Snapshot** tool copies an area as a picture.
   which stays in the file.
 
 ## Write a new document
-*File → New → Document (Word-style)…* opens a writer with Word-style **Home**, **Insert** and **Layout** tabs and menus:
+*File → New → Document (Word-style)…* opens a writer inside the window with Word-style **Home**, **Insert** and **Layout** tabs and menus:
 styles (Title, Headings, Quote, Code), any installed font and size, bold, italic, underline, strikethrough,
 sub/superscript, colour, highlight, alignment, lists, indent, line spacing, tables, pictures, links, page breaks, page
 size, orientation, margins, header, footer, page numbers and find/replace. *Create PDF* embeds the fonts and opens the

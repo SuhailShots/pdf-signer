@@ -447,7 +447,7 @@ class EditorMixin:
 
     def more_colors(self):
         from PySide6.QtWidgets import QColorDialog
-        c = QColorDialog.getColor(QColor(self.tool_color()), self, "Choose a colour")
+        c = QColorDialog.getColor(QColor(self.tool_color()), self, "Choose a colour", QColorDialog.DontUseNativeDialog)
         if c.isValid():
             self.set_color(c.name())
 
