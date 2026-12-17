@@ -2,6 +2,11 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.9.3 - 2026-12-17
+
+### Fixed
+- **Windows:** the app no longer crashes while closing after the draw-a-signature window has been used.
+
 ## 1.9.2 - 2026-12-17
 
 ### Fixed

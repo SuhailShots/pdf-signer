@@ -19,6 +19,7 @@ from pyhanko.sign import signers
 
 import appearance
 import fonts
+import osutil
 import signing
 import stamp
 
@@ -197,4 +198,4 @@ for sid in ("script", "image_left", "stamp"):
 
 print("\n%d failure(s)" % len(fails))
 sys.stdout.flush()
-os._exit(1 if fails else 0)
+osutil.hard_exit(1 if fails else 0)          # leaves the way app.py does

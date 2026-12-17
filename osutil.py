@@ -24,6 +24,22 @@ def open_file(path):
         subprocess.run(["xdg-open", path])
 
 
+def hard_exit(code):
+    """End the process now, skipping interpreter and library shutdown.
+
+    On Windows os._exit still unloads every DLL, and that crashes with an access violation if the
+    draw-a-signature window was ever created. TerminateProcess ends the process without unloading.
+    """
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
+    os._exit(code)
+
+
 def no_window_flags():
     """creationflags that stop a console window flashing up for helper processes on Windows."""
     return 0x08000000 if sys.platform == "win32" else 0      # CREATE_NO_WINDOW

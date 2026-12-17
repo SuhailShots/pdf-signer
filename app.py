@@ -2223,7 +2223,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):          # a windowed Windows app has neither
         if stream:
             stream.flush()
-    os._exit(code)
+    osutil.hard_exit(code)
 
 
 if __name__ == "__main__":
