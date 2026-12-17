@@ -2,6 +2,17 @@
 
 All notable changes to PDF Signer, newest first.
 
+## Unreleased
+
+### Fixed
+- **An earlier signature is no longer shown as invalid when it didn't restrict changes.** Signatures made in
+  Adobe Acrobat on "fast web view" PDFs were matched with the wrong saved version of the file, so adding a second
+  signature made the first read "Changes were made to the document that this signature does not allow" (and the
+  "Earlier signature will be invalidated" warning appeared) although nothing the first signer signed had changed.
+  The check now finds the version that was actually signed and compares from there. If it still can't tell what
+  was added, a signature that sets no limits shows "validity unknown" instead of "invalid"; a real change to the
+  signed bytes is still reported as invalid.
+
 ## 1.9.1 - 2026-12-09
 
 ### Changed
