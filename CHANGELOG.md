@@ -2,7 +2,7 @@
 
 All notable changes to PDF Signer, newest first.
 
-## Unreleased
+## 1.9.2 - 2026-12-17
 
 ### Fixed
 - **An earlier signature is no longer shown as invalid when it didn't restrict changes.** Signatures made in
