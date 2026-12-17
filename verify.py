@@ -12,7 +12,8 @@ from io import BytesIO
 
 import pymupdf
 from pyhanko.pdf_utils.reader import PdfFileReader
-from pyhanko.sign.diff_analysis import ModificationLevel
+from pyhanko.pdf_utils.reader import process_data_at_eof
+from pyhanko.sign.diff_analysis import DEFAULT_DIFF_POLICY, DiffResult, ModificationLevel
 from pyhanko.sign.fields import MDPPerm, enumerate_sig_fields
 from pyhanko.sign.validation import validate_pdf_signature
 from pyhanko.sign.validation.settings import KeyUsageConstraints
@@ -161,20 +162,32 @@ def _analyse_one(i, emb, total, widgets):
     # 1 — integrity
     crypto_ok = st.intact and st.valid
     level = st.modification_level
+    coverage = st.coverage
+    docmdp_ok = st.docmdp_ok
+    if crypto_ok and coverage == SignatureCoverageLevel.CONTIGUOUS_BLOCK_FROM_START:
+        # The signed bytes are intact but pyHanko could not tell which saved version they are (typical for
+        # "fast web view" files saved by Acrobat). Work it out ourselves before judging what changed.
+        found = _review_signed_version(emb)
+        if found is not None:
+            coverage, level = SignatureCoverageLevel.ENTIRE_REVISION, found
+            docmdp_ok = not (level == ModificationLevel.OTHER or
+                             (emb.docmdp_level is not None and level.value > emb.docmdp_level.value))
     if not crypto_ok:
         integrity = (INVALID, "The document has been altered or corrupted since this signature was applied.")
-    elif st.coverage == SignatureCoverageLevel.ENTIRE_FILE:
+    elif coverage == SignatureCoverageLevel.ENTIRE_FILE:
         integrity = (VALID, "The document has not been modified since this signature was applied.")
-    elif st.coverage == SignatureCoverageLevel.ENTIRE_REVISION and st.docmdp_ok is not False \
+    elif coverage == SignatureCoverageLevel.ENTIRE_REVISION and docmdp_ok is not False \
             and level in PERMITTED_CHANGES:
         integrity = (VALID, "The document has been changed since it was signed, but only in permitted ways "
                             "(for example, more signatures or form filling).")
-    elif st.coverage == SignatureCoverageLevel.ENTIRE_REVISION and st.docmdp_ok is not False:
+    elif coverage == SignatureCoverageLevel.ENTIRE_REVISION and docmdp_ok is not False:
         integrity = (UNKNOWN, "The document was changed after signing in ways that may not be permitted. "
                               "Compare it with the signed version.")
-    elif st.coverage == SignatureCoverageLevel.ENTIRE_REVISION and not _restricts_changes(emb):
+    elif coverage in (SignatureCoverageLevel.ENTIRE_REVISION, SignatureCoverageLevel.CONTIGUOUS_BLOCK_FROM_START) \
+            and not _restricts_changes(emb):
         # The signed bytes are untouched (crypto_ok) and this signature sets no limits on later changes, but
-        # the analyser can't classify what was added (e.g. comments written by another editor).
+        # the analyser can't classify what was added (e.g. comments written by another editor). Without a
+        # restriction there is nothing to violate, so this is "can't tell", never "invalid".
         integrity = (UNKNOWN, "The document has been modified since it was signed. The signature itself is intact "
                               "and it doesn't restrict changes; open the signed version to compare.")
     else:
@@ -243,6 +256,40 @@ def _analyse_one(i, emb, total, widgets):
                             "adbe.pkcs7.sha1": "PKCS#7 SHA-1"}.get(sub, sub or "—")),
     ]
     return info
+
+
+def _review_signed_version(emb):
+    """What changed since the version this signature covers, when pyHanko couldn't pair the signed bytes with a
+    saved version. Returns a ModificationLevel, or None when the signed bytes aren't a clean saved version.
+
+    Acrobat's "fast web view" files keep the first-page cross-reference table at the top and the main one near
+    the end, so the last `startxref` points at the top table, which pyHanko lists *after* the main one. A
+    signature stored in the main table is then matched with the wrong version. We find the version whose
+    cross-reference table ends the signed bytes and compare that one with the current file.
+    """
+    try:
+        reader, xrefs = emb.reader, emb.reader.xrefs
+        br = emb.byte_range
+        if len(br) != 4 or br[0] != 0 or br[2] != br[1] + len(emb.pkcs7_content) * 2 + 2:
+            return None
+        signed_len = br[2] + br[3]
+        reader.stream.seek(signed_len)
+        startxref = process_data_at_eof(reader.stream)       # the signed bytes must end with their own EOF marker
+        total = xrefs.total_revisions
+        match = [r for r in range(total) if xrefs.get_startxref_for_revision(r) == startxref]
+        if len(match) != 1:
+            return None
+        rev = match[0]
+        if rev < emb.signed_revision:
+            return None
+        if any(xrefs.get_xref_container_info(r).end_location > signed_len for r in range(rev + 1)):
+            return None                  # that version's tables aren't fully inside the signed bytes
+        if any(xrefs.get_xref_container_info(r).start_location < signed_len for r in range(rev + 1, total)):
+            return None                  # something after it starts inside the signed bytes
+        result = DEFAULT_DIFF_POLICY.review_file(reader, rev, field_mdp_spec=emb.fieldmdp, doc_mdp=emb.docmdp_level)
+        return result.modification_level if isinstance(result, DiffResult) else ModificationLevel.OTHER
+    except Exception:
+        return None
 
 
 def _restricts_changes(emb):

@@ -34,7 +34,9 @@ jobs:
 
       - name: Test signing engine
         if: ${{ inputs.tag == '' }}
-        run: python tests/test_sign.py
+        run: |
+          python tests/test_sign.py
+          python tests/test_linearized_sign.py
 
       - name: Test Windows certificate store signing (CNG + CryptoAPI keys)
         if: ${{ inputs.tag == '' }}
