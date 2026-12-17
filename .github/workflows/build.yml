@@ -1,9 +1,9 @@
 name: Build
 
+# Every push to main is built, tested and, when both platforms pass, published as a release.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -15,8 +15,27 @@ on:
 permissions:
   contents: write
 
+# Releases from main go one at a time, so two quick pushes can't claim the same version.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                          # needs every tag
+      - id: pick
+        run: |
+          python3 tests/test_next_version.py
+          echo "version=$(python3 packaging/next_version.py)" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +101,10 @@ jobs:
           QT_QPA_PLATFORM: windows        # offscreen uses a fallback font far wider than Segoe UI, so widths are wrong
         run: python tests/test_accessibility.py
 
+      - name: Set the version
+        if: ${{ inputs.tag == '' }}
+        run: python packaging/next_version.py ${{ needs.version.outputs.version }}
+
       - name: Build app
         env:
           QT_QPA_PLATFORM: offscreen
@@ -113,19 +136,26 @@ jobs:
           Compress-Archive -Path "dist\PDF Signer" -DestinationPath "dist\PDF-Signer-$version-Windows-portable.zip"
           Get-ChildItem dist
 
-      - name: Attach to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/PDF-Signer-Setup-*.exe
+            dist/PDF-Signer-*-Windows-portable.zip
+          if-no-files-found: error
+
+      - name: Attach to the existing release (manual rebuild of an old tag)
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag }}
         run: |
-          gh release create "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --title "PDF Signer $env:TAG" --generate-notes 2>$null
-          $global:LASTEXITCODE = 0                                  # already created by the other job: fine
           gh release upload "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem dist\PDF-Signer-Setup-*.exe, dist\PDF-Signer-*-Windows-portable.zip).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
+    needs: version
     if: ${{ inputs.tag == '' }}                  # a rebuild of an old tag is only needed for Windows
     runs-on: macos-15
     steps:
@@ -142,6 +172,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install -r requirements.txt pyinstaller==6.22.3
           .venv/bin/python tests/test_sign.py
+          .venv/bin/python tests/test_linearized_sign.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_print.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_docops.py
@@ -158,12 +189,46 @@ jobs:
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_rail.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_inline_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_accessibility.py
+          .venv/bin/python packaging/next_version.py ${{ needs.version.outputs.version }}
           packaging/build.sh
 
-      - name: Attach to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/PDF-Signer-*.dmg
+            dist/PDF-Signer-*.pkg
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, macos]              # skipped unless every one of them succeeded
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.tag == '' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/installers
+          merge-multiple: true
+
+      - name: Tag the released code and publish
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "PDF Signer $GITHUB_REF_NAME" --generate-notes || true
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/PDF-Signer-*.dmg dist/PDF-Signer-*.pkg
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 packaging/next_version.py "$VERSION"
+          git diff --quiet || git commit -am "Release $VERSION"
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --title "PDF Signer v$VERSION" --generate-notes "$RUNNER_TEMP"/installers/*
+
+      - name: Record the new version on main
+        run: |
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] && exit 0          # version.py already had it
+          git fetch origin main
+          git rebase origin/main || { echo "::warning::version.py on main was changed meanwhile; left as it is"; exit 0; }
+          git push origin HEAD:main

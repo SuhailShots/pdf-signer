@@ -9,7 +9,7 @@ the signatures already in a document.
 ![App icon](docs/app-icon.png)
 
 ## Install
-Builds come from GitHub Actions (**Actions → Build → artifacts**, or the **Releases** page for tagged versions).
+Builds come from GitHub Actions (**Actions → Build → artifacts**, or the **Releases** page (every push to `main`).
 
 | | |
 |---|---|
@@ -164,8 +164,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 packaging/build.sh                   # macOS app, DMG and PKG
 ```
 Windows builds need Windows (PyInstaller can't cross-compile); `.github/workflows/build.yml` builds, tests and
-packages both platforms on every push, and publishes a release when a `v*` tag is pushed. The version lives in
-`version.py`.
+packages both platforms on every push to `main`, and publishes a release when both pass. The version comes from
+`version.py`; if that version is already released, the build raises its last number, releases it and commits the new
+number to `main` (so run `git pull` before your next push). Raise it yourself for a bigger step, such as 1.10.0.
 
 | File | Purpose |
 |---|---|
