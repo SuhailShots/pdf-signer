@@ -58,6 +58,7 @@ jobs:
         run: |
           python tests/test_sign.py
           python tests/test_linearized_sign.py
+          python tests/test_sign_rules.py
 
       - name: Test Windows certificate store signing (CNG + CryptoAPI keys)
         if: ${{ inputs.tag == '' }}
@@ -173,6 +174,7 @@ jobs:
           .venv/bin/pip install -r requirements.txt pyinstaller==6.22.3
           .venv/bin/python tests/test_sign.py
           .venv/bin/python tests/test_linearized_sign.py
+          .venv/bin/python tests/test_sign_rules.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/smoke_gui.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_print.py
           QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_docops.py

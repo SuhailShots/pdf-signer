@@ -28,8 +28,21 @@ def _lock_spec(name, page=0, box=None):
                                doc_mdp_update_value=MDPPerm.NO_CHANGES)
 
 
-def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", contact="", lock=False, appearance=None):
-    """Sign every placement in order. With lock=True the last signature locks the document."""
+class _SignOverLock(signers.PdfSigner):
+    """Signs a document certified as "no changes allowed", which pyHanko otherwise refuses to do.
+
+    The earlier signature then reads as invalid. Only used after the user has agreed to that.
+    """
+
+    def _enforce_certification_constraints(self, reader):
+        pass
+
+
+def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", contact="", lock=False, appearance=None,
+             override_lock=False):
+    """Sign every placement in order. With lock=True the last signature locks the document.
+
+    override_lock=True also signs a document an earlier signer locked, invalidating their signature."""
     if not placements:
         raise ValueError("No signature placements selected.")
     placements = list(placements)
@@ -68,7 +81,8 @@ def sign_pdf(src_path, dst_path, signer, placements, reason="", location="", con
         style, tmp = stamp.style_for(p.box, signer.signing_cert, reason=reason, location=location,
                                      contact=contact, profile=appearance)
         try:
-            pdf_signer = signers.PdfSigner(meta, signer=signer, stamp_style=style, new_field_spec=new_field)
+            signer_class = _SignOverLock if override_lock else signers.PdfSigner
+            pdf_signer = signer_class(meta, signer=signer, stamp_style=style, new_field_spec=new_field)
             current = pdf_signer.sign_pdf(w, in_place=False)
         finally:
             os.remove(tmp)

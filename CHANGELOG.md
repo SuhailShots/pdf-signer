@@ -2,6 +2,13 @@
 
 All notable changes to PDF Signer, newest first.
 
+## 1.9.4 - 2026-12-17
+
+### Fixed
+- **Sign anyway** now works on a document certified as "no changes allowed"; before, signing stopped with an
+  error. The earlier signature then shows as invalid, as the warning says. Signatures without a restriction or
+  lock stay valid when more signatures are added.
+
 ## 1.9.3 - 2026-12-17
 
 ### Fixed

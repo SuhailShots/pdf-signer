@@ -1996,6 +1996,7 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
         meta = (placements, self.reason.text(), self.location.text(), self.contact.text(), lock,
                 appearance.current_profile())
         src = self.work.path            # includes any edits made in this session
+        override = bool(self.doc_info and self.doc_info.locked)      # "Sign anyway" was chosen above
         before = list(self.sig_infos) if self.doc_info is not None else None
         self._signing = True
         self.sign_btn.setText("Signing…")
@@ -2008,9 +2009,9 @@ class MainWindow(InlineTextMixin, EditorMixin, DocActionsMixin, QMainWindow):
                 existing = before or verify.analyse(src)
                 if isinstance(ident, tokens.TokenIdentity):
                     with ident.signer(pin) as signer:
-                        signing.sign_pdf(src, tmp, signer, *meta)
+                        signing.sign_pdf(src, tmp, signer, *meta, override_lock=override)
                 else:
-                    signing.sign_pdf(src, tmp, certstore.make_signer(ident), *meta)
+                    signing.sign_pdf(src, tmp, certstore.make_signer(ident), *meta, override_lock=override)
                 # Never save a copy that breaks someone else's signature.
                 broken = verify.damaged_by_signing(existing, tmp) if existing else []
                 # signers who locked the document are expected to be affected: the user was warned and agreed
