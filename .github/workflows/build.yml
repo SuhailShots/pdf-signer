@@ -72,7 +72,12 @@ jobs:
           python tests/test_format_gui.py
           python tests/test_rail.py
           python tests/test_inline_gui.py
-          python tests/test_accessibility.py
+
+      - name: Accessibility and layout test
+        if: ${{ inputs.tag == '' }}
+        env:
+          QT_QPA_PLATFORM: windows        # offscreen uses a fallback font far wider than Segoe UI, so widths are wrong
+        run: python tests/test_accessibility.py
 
       - name: Build app
         env:
@@ -118,7 +123,7 @@ jobs:
 
   macos:
     if: ${{ inputs.tag == '' }}                  # a rebuild of an old tag is only needed for Windows
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:

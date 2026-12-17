@@ -7,7 +7,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import pymupdf  # noqa: E402
-from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QToolButton  # noqa: E402
+from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QToolButton, QWidget  # noqa: E402
 
 import app as appmod  # noqa: E402
 import theme  # noqa: E402
@@ -84,6 +84,18 @@ check(all(wd >= 36 and ht >= 36 for wd, ht in [(b.width(), b.height()) for b in 
       "text formatting buttons are at least 36 px")
 check(all(b.width() >= 72 and b.height() >= 56 for b in [*w.rail_tabs, w.rail_find]), "rail buttons are large")
 check(w.minimumSizeHint().width() <= 1300, f"the window fits a 1366 px screen with everything open ({w.minimumSizeHint().width()} px)")
+
+if w.minimumSizeHint().width() > 1300:  # say which widgets make it so wide (differs between platforms)
+    def dump(x, depth=0):
+        for c in x.children():
+            if isinstance(c, QWidget) and not c.isWindow():
+                m = max(c.minimumSizeHint().width(), c.minimumWidth())
+                if m >= 100 and depth < 7:
+                    text = c.text() if hasattr(c, "text") else ""
+                    print("  " * depth, type(c).__name__, c.objectName(), repr(text), m, "" if c.isVisible() else "(hidden)")
+                    dump(c, depth + 1)
+    dump(w)
+    print("font:", app.font().family(), app.font().pointSizeF())
 
 print("\n%d failure(s)" % len(fails))
 sys.stdout.flush()
